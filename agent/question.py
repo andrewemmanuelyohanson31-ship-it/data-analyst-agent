@@ -116,6 +116,17 @@ def mentioned_period(question: str) -> str | None:
     return f"{year}-{months.pop():02d}" if months else year
 
 
+YEAR_RANGE = re.compile(r"\b(?:from|between|dari|antara)\s+((?:19|20)\d\d)\s*(?:to|and|until|through|-|sampai|hingga|"
+                        r"dan|s/d)\s*((?:19|20)\d\d)\b", re.I)
+RANGE_WORDS = {"from", "between", "to", "and", "until", "through", "dari", "antara", "sampai", "hingga", "dan"}
+
+
+def mentioned_range(question: str):
+    """('2015', '2019') for "from 2015 to 2019" / "between 2022 and 2023" / "dari 2015 sampai 2019", else None."""
+    m = YEAR_RANGE.search(question)
+    return (m.group(1), m.group(2)) if m and m.group(1) <= m.group(2) else None
+
+
 def date_column(df: pd.DataFrame):
     return next((c for c in df.columns if _date_like(df[c])), None)
 

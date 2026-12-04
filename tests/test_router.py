@@ -222,3 +222,27 @@ def test_average_per_period(toko, yearly):
     assert is_correct(answer("What is the average ticket price per year?", yearly)[0],
                       yearly["AVERAGE TICKET PRICE"].mean())  # an average column is averaged, never summed
     assert plan("What is the total revenue per month?", toko) is None  # a breakdown, not one number
+
+
+def _yearly():
+    import pandas as pd
+    return pd.DataFrame({"YEAR": [2014, 2015, 2016, 2019, 2020], "TOTAL BOX OFFICE": [1.0, 2.0, 3.0, 4.0, 5.0],
+                         "TOTAL INFLATION ADJUSTED BOX OFFICE": [10.0, 20.0, 30.0, 40.0, 50.0]})
+
+
+def test_year_range_filters_and_unused_years_refuse():
+    from eval.run_eval import is_correct
+    d = _yearly()
+    assert is_correct(answer("Total box office from 2015 to 2019?", d)[0], 9.0)  # 2+3+4, both ends included
+    assert answer("What was the total box office in 2014 and 2020?", d) is None  # never silently drop a year
+
+
+def test_closest_column_name_wins_a_tie():
+    assert plan("Which year had the lowest box office?", _yearly()).args["column"] == "TOTAL BOX OFFICE"
+
+
+def test_order_lines_count_distinct_orders():
+    import pandas as pd
+    d = pd.DataFrame({"ORDERNUMBER": [1, 1, 2, 3, 3, 3], "SALES": [5.0] * 6, "CUSTOMERNAME": list("aabccc")})
+    assert "**3** distinct orders" in answer("How many orders are there?", d)[0]
+    assert "**3** distinct customers" in answer("How many distinct customers are there?", d)[0]

@@ -34,7 +34,8 @@ ROLES: dict[str, dict] = {
         "category", "product_category", "item_category", "sub_category", "subcategory", "kategori",
         "kategori_produk", "kategori_barang", "sub_kategori", "subkategori", "jenis", "jenis_barang", "jenis_produk",
         "golongan", "kelompok", "kelompok_barang", "product_line", "lini_produk"]},
-    "brand": {"type": "text", "desc": "brand", "names": ["brand", "brand_name", "merek", "merk", "nama_merek"]},
+    "brand": {"type": "text", "desc": "brand / maker (a car's Company)", "names": ["brand", "brand_name", "merek", "merk",
+              "nama_merek", "make", "manufacturer", "maker", "company", "pabrikan"]},
 
     # ---- how many / how much ----
     "quantity": {"type": "number", "desc": "units sold in the row", "names": [

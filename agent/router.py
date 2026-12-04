@@ -13,7 +13,8 @@ from typing import Callable
 
 import pandas as pd
 
-from agent.question import (MONTHS, column_names, date_column, mentioned_conditions, mentioned_period,
+from agent.question import (MONTHS, RANGE_WORDS, column_names, date_column, mentioned_conditions, mentioned_period,
+                            mentioned_range,
                             mentioned_values)
 from agent.fuzzy import normalize
 from agent.roles import columns_by_role
@@ -45,6 +46,9 @@ SUPERLATIVES = {"oldest": ("age", "top"), "youngest": ("age", "bottom"), "talles
                 "terberat": ("weight", "top"), "teringan": ("weight", "bottom")}
 DUPLICATES = re.compile(r"\b(duplicates?|duplicated|duplikat|dobel|double)\b", re.I)
 MISSING = re.compile(r"\b(missing|kosong|hilang|empty|blank|null)\b", re.I)
+DISTINCT = re.compile(r"\b(distinct|unique|different|berbeda|unik)\b", re.I)
+ORDER_NOUNS = {"orders", "order", "pesanan", "transaksi", "transactions", "transaction", "invoices", "invoice",
+               "nota", "faktur"}
 PERCENT = re.compile(r"\b(percent|percentage|persen|persentase|proportion|share)\b|%", re.I)
 COUNT_ASK = re.compile(r"\bhow many\b|\bberapa\b|\bjumlah\b|\bcount\b", re.I)
 NAME_STOP = {"monthly", "daily", "total", "number", "id", "idr", "rp", "no", "nama", "name", "kode", "code"}
@@ -82,6 +86,7 @@ GROUPS = {
     "customer": {"customer", "customers", "pelanggan", "pembeli", "buyer", "buyers"},
     "supplier": {"supplier", "suppliers", "pemasok", "vendor", "vendors"},
     "cashier": {"cashier", "cashiers", "kasir"},
+    "brand": {"brand", "brands", "merek", "merk", "make", "makes", "manufacturer", "manufacturers"},
 }
 HOW_MANY = re.compile(r"\bhow many\b|\bberapa (banyak|jumlah|kali)\b", re.I)
 PER_PERIOD = re.compile(r"\bper (years?|tahun|months?|bulan|weeks?|minggu|days?|hari)\b", re.I)
@@ -181,6 +186,15 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         elif dc is None:
             return None
         used |= {w for w in ws if w in MONTHS or re.fullmatch(r"20\d\d(-\d\d)?", w)} | {"bulan", "tahun", "month", "year"}
+    if span := mentioned_range(question):  # "from 2015 to 2019": both ends count, every year in between
+        y1, y2 = span
+        if dc is not None:
+            conds = conds + [{"column": dc, "op": ">=", "value": f"{y1}-01-01"}, {"column": dc, "op": "<=", "value": f"{y2}-12-31"}]
+        elif col_of.get("year"):
+            conds = conds + [{"column": col_of["year"], "op": ">=", "value": y1}, {"column": col_of["year"], "op": "<=", "value": y2}]
+        else:
+            return None
+        used |= {y1, y2} | (RANGE_WORDS & ws) | {"tahun", "year", "years"}
 
     direction = None
     for i, w in enumerate(words):
@@ -210,13 +224,14 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             if name:
                 hits = sum(1 for n in column_names(c) if n not in NAME_STOP and " " not in n
                            and re.search(rf"\b{re.escape(n)}\b", q))
-                matches.append((hits, len(name), c, name))  # more of the column's words named, then longest name
+                extra = len(_name_words(c) - set(_words(q)))  # then fewest words the question didn't say:
+                matches.append((hits, len(name), -extra, c, name))  # "box office" = TOTAL BOX OFFICE, not ...INFLATION...
         if matches:
-            best = max(m[:2] for m in matches)
-            top = [m for m in matches if m[:2] == best]
+            best = max(m[:3] for m in matches)
+            top = [m for m in matches if m[:3] == best]
             if len(top) > 1:
                 return None  # "harga" fits both harga_modal and harga_jual: let the model ask or decide
-            _, _, measure, measure_word = top[0]
+            _, _, _, measure, measure_word = top[0]
             used |= _name_words(measure) | set(measure_word.split())
     for w in words:  # "oldest" = highest age, "lightest" = lowest weight
         if w in SUPERLATIVES:
@@ -309,11 +324,16 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
 
     if PERCENT.search(question):
         used |= {"percent", "percentage", "persen", "persentase", "proportion", "share"}
+    distinct = DISTINCT.search(question)
+    if distinct:
+        used |= {distinct.group(1).lower()}
     per = PER_PERIOD.search(question)  # "average revenue per month", "rata-rata laba per tahun"
     if per:
         used |= {"per", per.group(1).lower(), "number"}
     if [w for w in ws - used if not w.isdigit()]:
         return None  # a word we don't understand may change the meaning: let the model handle it
+    if [w for w in ws - used if re.fullmatch(r"(19|20)\d\d", w)]:
+        return None  # a year the plan doesn't use ("from 2015 to 2019" once summed all 27 years): never ignore it
 
     filters = [{"column": c, "op": "==", "value": v} for c, v in values.items()] + conds
     if period:
@@ -335,6 +355,8 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         return Plan("weekday_pattern", {"date_column": dc, "value_column": m, "where": where},
                     lambda r: _weekday_answer(r, direction, idn))
 
+    if distinct and group is not None and direction is None and measure is None:  # "how many distinct customers"
+        return Plan("value_counts", {"column": group, "where": where}, lambda r: _distinct_answer(r, group_word, idn, filters))
     if group is not None:
         if direction is None or (measure is None and (not counting or group == "month")):
             return None
@@ -354,6 +376,9 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
                     lambda r: _scalar_answer(r, agg, measure_word, idn, filters, None))
     if counting and direction is None:
         noun = next((w for w in words if w in COUNT_NOUNS), None)
+        tid = col_of.get("transaction_id")
+        if noun in ORDER_NOUNS and tid is not None and df[tid].duplicated().any():  # order lines: 2,823 rows, 307 orders
+            return Plan("value_counts", {"column": tid, "where": where}, lambda r: _distinct_answer(r, noun, idn, filters))
         return Plan("aggregate", {"agg": "count", "where": where},
                     lambda r: _scalar_answer(r, "count", None, idn, filters, noun))
     return None
@@ -402,6 +427,12 @@ def _chart_plan(question, col_of, ws, used, group, group_word, measure, measure_
                 f"lowest: {lo[key]} = {_fmt(lo[val])}.")
 
     return Plan("chart", args, render)
+
+
+def _distinct_answer(r, noun, idn, filters):
+    n = re.search(r"has ([\d,]+) distinct values", r.text).group(1)
+    w = _where_text(filters, idn)
+    return f"Ada **{n}** {noun} berbeda{w}." if idn else f"There are **{n}** distinct {noun}{w}."
 
 
 def _where_text(filters, idn):

@@ -142,9 +142,17 @@ def _no_rows_hint(df: pd.DataFrame, where) -> str:
         s = df[c]
         if pd.api.types.is_numeric_dtype(s):
             hints.append(f"'{c}' ranges from {_num(s.min()):g} to {_num(s.max()):g}")
-        elif op in ("==", "=") and not s.astype(str).str.lower().str.startswith(str(v).lower()).any():
+            continue
+        wanted = [str(x).strip() for x in (v if isinstance(v, (list, tuple)) else [v])] if op in ("==", "=", "in") else []
+        lower = s.dropna().astype(str).str.strip().str.lower()
+        for shown in [x for x in wanted if not lower.str.startswith(x.lower()).any()]:
+            w = shown.lower()
             sample = ", ".join(map(str, s.dropna().astype(str).unique()[:8]))
-            hints.append(f"'{c}' has no value {v!r} (it has: {sample}{', …' if s.nunique() > 8 else ''})")
+            # "Lexus" filtered on Model: say where it really is, the model can't see every column's values
+            home = [o for o in df.columns if o != c and not pd.api.types.is_numeric_dtype(df[o])
+                    and df[o].dropna().astype(str).str.strip().str.lower().eq(w).any()]
+            where_is = f"; {shown!r} is a value of column '{home[0]}', filter on that column instead" if home else ""
+            hints.append(f"'{c}' has no value {shown!r} (it has: {sample}{', …' if s.nunique() > 8 else ''}){where_is}")
     for c, vals in eq.items():
         if len(vals) > 1:  # YEAR == 2021 and YEAR == 2020: no row is both
             hints.insert(0, f"the conditions contradict: '{c}' can't equal {' and '.join(sorted(vals))} at the "

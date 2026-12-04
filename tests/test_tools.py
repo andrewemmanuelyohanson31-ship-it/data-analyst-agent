@@ -216,3 +216,10 @@ def test_all_empty_column_is_explained():
     d = pd.DataFrame({"x": [np.nan, np.nan], "y": [1, 2]})
     with pytest.raises(ToolError, match="no values"):
         run_tool("aggregate", d, {"agg": "mean", "column": "x"})
+
+
+def test_no_rows_hint_names_the_column_that_has_the_value():
+    d = pd.DataFrame({"Company": ["Lexus", "Ford"], "Model": ["ES", "Focus"], "income": [1.0, 2.0]})
+    for where in ([{"column": "Model", "op": "==", "value": "Lexus"}], [{"column": "Model", "op": "in", "value": ["Lexus"]}]):
+        with pytest.raises(ToolError, match="'Lexus' is a value of column 'Company'"):
+            run_tool("aggregate", d, {"agg": "mean", "column": "income", "where": where})
