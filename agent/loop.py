@@ -15,7 +15,19 @@ from agent.router import answer as route
 from agent.state import DatasetState
 from agent.tools import TOOLS, ToolError, ToolResult, run_tool, tool_schemas
 
-DEFAULT_MODEL = "qwen2.5:3b"
+DEFAULT_MODEL = "qwen2.5:3b"  # anyone can `ollama pull` it
+TUNED_MODEL = "daa-qwen2"  # fine-tuned here (train/), better on every eval; only on machines that installed it
+
+
+def default_model() -> str:
+    """The fine-tuned model when this machine has it, else the base model."""
+    try:
+        import ollama
+
+        names = {m.model.split(":")[0] for m in ollama.Client(host=os.getenv("OLLAMA_HOST"), timeout=3).list().models}
+    except Exception:  # noqa: BLE001 - Ollama not running yet: the app reports that when a question is asked
+        return DEFAULT_MODEL
+    return TUNED_MODEL if TUNED_MODEL in names else DEFAULT_MODEL
 MODEL_TIMEOUT = 90  # seconds per model call (the first call also loads the model into memory)
 MAX_ROWS_TO_MODEL = 20
 
@@ -55,7 +67,7 @@ class OllamaModel:
     def __init__(self, model: str | None = None, host: str | None = None):
         import ollama
 
-        self.model = model or os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
+        self.model = model or os.getenv("OLLAMA_MODEL") or default_model()
         # timeout: a model stuck generating once froze a question for 20+ minutes; give up and say so instead
         self.client = ollama.Client(host=host or os.getenv("OLLAMA_HOST"), timeout=MODEL_TIMEOUT)
 

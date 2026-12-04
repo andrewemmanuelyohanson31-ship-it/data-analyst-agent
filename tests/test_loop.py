@@ -157,3 +157,19 @@ def test_unfilled_placeholder_is_not_shown_as_the_answer():
     m = FakeModel(call("aggregate", agg="count"), say("**{agg}** rows."))
     ans = run_agent("how many rows?", state(), m)
     assert "{agg}" not in ans.text and "3" in ans.text  # falls back to the verified tool output
+
+
+def test_default_model_falls_back_without_the_tuned_model(monkeypatch):
+    import types
+
+    import ollama
+
+    from agent.loop import DEFAULT_MODEL, TUNED_MODEL, default_model
+
+    def client(models):
+        return lambda **_: types.SimpleNamespace(list=lambda: types.SimpleNamespace(
+            models=[types.SimpleNamespace(model=m) for m in models]))
+    monkeypatch.setattr(ollama, "Client", client(["qwen2.5:3b"]))
+    assert default_model() == DEFAULT_MODEL
+    monkeypatch.setattr(ollama, "Client", client(["qwen2.5:3b", TUNED_MODEL + ":latest"]))
+    assert default_model() == TUNED_MODEL

@@ -8,7 +8,7 @@ import streamlit.components.v1 as components
 
 from agent.actions import available
 from agent.actions import run as run_action
-from agent.loop import DEFAULT_MODEL, AgentAnswer, OllamaModel, run_agent
+from agent.loop import AgentAnswer, OllamaModel, default_model, run_agent
 from agent.report import build_report
 from agent.state import DatasetState
 from agent.tools import load_file
@@ -81,7 +81,7 @@ with st.sidebar:
             if st.button(action.label, key=f"action_{action.label}", use_container_width=True):
                 ss.turns.append((action.label, run_action(action, ss.state)))
                 st.rerun()
-    model_name = st.text_input("Ollama model", value=os.getenv("OLLAMA_MODEL", DEFAULT_MODEL))
+    model_name = st.text_input("Ollama model", value=os.getenv("OLLAMA_MODEL") or default_model())
     if os.getenv("DAA_LAUNCHER"):  # started from the desktop launcher: there's no terminal to stop it from
         if st.button("⏻ Quit app", use_container_width=True):
             st.success("The app has stopped. You can close this window.")
