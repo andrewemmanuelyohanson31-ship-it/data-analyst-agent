@@ -57,7 +57,8 @@ def available(df: pd.DataFrame) -> list[Action]:
     out = [Action("📋 Overview", [("profile", {})]),
            Action("🧹 Clean data", [("drop_duplicates", {}), ("clean_missing", {"strategy": "median"}),
                                     ("clean_missing", {"strategy": "mode"})],
-                  _clean_summary)]
+                  _clean_summary),
+           Action("📝 Summary", [("summary", {})], lambda rs: "Summary:\n" + rs[0].text)]
     money = c["revenue"] or c["profit"]
     word = "revenue" if c["revenue"] else "profit"  # label by meaning: "Total revenue", not "Total Subtotal"
     if money:

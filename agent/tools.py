@@ -262,7 +262,7 @@ def sort_top_n(df, column, n=10, ascending=False, where=None):
     return ToolResult(f"{'Bottom' if str(ascending).lower() == 'true' else 'Top'} {len(out)} rows by '{c}'.", table=out)
 
 
-AGGS = ("sum", "mean", "count", "min", "max", "median")
+AGGS = ("sum", "mean", "count", "min", "max", "median", "nunique")
 
 
 VIRTUAL = {"month": "M", "bulan": "M", "year": "Y", "tahun": "Y", "quarter": "Q", "kuartal": "Q",
@@ -297,12 +297,14 @@ def group_aggregate(df, by=None, column=None, agg="sum", where=None):
     else:
         if column is None:
             raise ToolError(f"agg '{agg}' needs a column.")
-        c = col(d, column) if agg == "count" else _numeric(d, column)
+        c = col(d, column) if agg in ("count", "nunique") else _numeric(d, column)
         out = d.groupby(keys)[c].agg(agg).rename(f"{agg}_{c}")
     out = out.sort_values(ascending=False).reset_index()
     val = out.columns[-1]
     if agg in ("sum", "count") and out[val].sum():
         out["share_pct"] = (out[val] / out[val].sum() * 100).round(2)
+    elif agg == "nunique" and len(keys) == 1:  # share of distinct orders: 3.7% of orders returned, not of rows
+        out["share_pct"] = (out[val] / d[c].nunique() * 100).round(2)
     if out.empty:
         return ToolResult("No rows match.", table=out)
     top, low = out.iloc[0], out.iloc[-1]
@@ -310,9 +312,32 @@ def group_aggregate(df, by=None, column=None, agg="sum", where=None):
     return ToolResult(f"{len(out)} groups. Highest: {name(top)} = {top[val]:,.2f}. Lowest: {name(low)} = {low[val]:,.2f}.", table=out)
 
 
-def aggregate(df, agg="count", column=None, where=None):
+def _per_entity(df, agg, column, where, per):
+    """Total per order/customer first, then one number over those totals: average order value, median basket,
+    revenue per customer. A text column counts its distinct values per entity (orders per customer)."""
+    d = _filtered(df, where)
+    e = col(d, per)
+    if column is None:
+        vals, what = d.groupby(e).size(), "rows"
+    elif pd.api.types.is_numeric_dtype(d[col(d, column)]):
+        c = _numeric(d, column)
+        vals, what = d.groupby(e)[c].sum(), f"total '{c}'"
+    else:
+        c = col(d, column)
+        vals, what = d.groupby(e)[c].nunique(), f"distinct '{c}'"
+    value = len(vals) if agg == "count" else vals.agg(agg)
+    text = f"{agg} of {what} per '{e}' over {len(vals):,} '{e}' values: {value:,.2f}."
+    if column is None or what.startswith("distinct"):
+        text += f" {int((vals == 1).sum()):,} of them have exactly 1."
+    out = vals.sort_values(ascending=False).rename(what).reset_index()
+    return ToolResult(text, table=out)
+
+
+def aggregate(df, agg="count", column=None, where=None, per=None):
     if agg not in AGGS:
         raise ToolError(f"agg must be one of {', '.join(AGGS)}.")
+    if per:
+        return _per_entity(df, agg, column, where, per)
     d = apply_where(df, where)
     if agg == "count":
         if not column:
@@ -320,6 +345,9 @@ def aggregate(df, agg="count", column=None, where=None):
         c = col(d, column)
         filled = int(d[c].count())
         return ToolResult(f"Column '{c}' over {len(d):,} rows: {filled:,} filled, {len(d) - filled:,} missing (empty).")
+    if agg == "nunique" and column:
+        c = col(d, column)
+        return ToolResult(f"nunique of '{c}' over {len(d):,} rows: {d[c].nunique():,}.")
     c = _numeric(d, column) if column else None
     if c is None:
         raise ToolError(f"agg '{agg}' needs a column.")
@@ -442,6 +470,99 @@ def _dates(df, date_column):
     return dc, dates
 
 
+SUMMARY_LABELS = {
+    "en": dict(rows="Rows", period="Period", orders="Orders", customers="Customers", revenue="Total revenue",
+               profit="Total profit", margin="Profit margin", units="Units sold", aov="Average order value",
+               per_customer="Revenue per customer", top="Top {g}", best_seller="Best-selling {g} (units)",
+               top_customer="Top customer", best_month="Best month", worst_month="Weakest month",
+               last_month="Latest month", busiest="Busiest weekday", status="{v} orders", dup="Duplicate rows",
+               missing="Missing values", partial="partial month", vs="vs", most_rows="most rows"),
+    "id": dict(rows="Jumlah baris", period="Periode", orders="Pesanan", customers="Pelanggan",
+               revenue="Total pendapatan", profit="Total laba", margin="Margin laba", units="Unit terjual",
+               aov="Rata-rata nilai pesanan", per_customer="Pendapatan per pelanggan", top="{g} teratas",
+               best_seller="{g} terlaris (unit)", top_customer="Pelanggan teratas", best_month="Bulan terbaik",
+               worst_month="Bulan terlemah", last_month="Bulan terakhir", busiest="Hari paling ramai",
+               status="Pesanan {v}", dup="Baris duplikat", missing="Nilai kosong", partial="bulan belum penuh",
+               vs="vs", most_rows="baris terbanyak"),
+}
+
+
+def summary(df, where=None, language="en"):
+    """The numbers people ask for most, in one answer: size and period, totals, margin, average order value,
+    the top value of every category column, best/weakest/latest month, busiest weekday, order status, data quality."""
+    from agent.roles import columns_by_role  # roles imports nothing from here, but keep tools importable alone
+    L = SUMMARY_LABELS.get(language, SUMMARY_LABELS["en"])
+    d = _filtered(df, where)
+    r = columns_by_role(df)
+    rev, profit, qty, tid, cust = (r.get(k) for k in ("revenue", "profit", "quantity", "transaction_id", "customer"))
+    dc = r.get("date") or next((c for c in d.columns if _date_like(d[c])), None)
+    money = rev or profit
+    f = lambda v: f"{v:,.0f}" if float(v).is_integer() or abs(v) >= 1000 else f"{v:,.2f}"  # noqa: E731
+    rows = [(L["rows"], f"{len(d):,}")]
+    dates = pd.to_datetime(d[dc], errors="coerce") if dc is not None else None
+    if dates is not None and dates.notna().any():
+        rows.append((L["period"], f"{dates.min():%Y-%m-%d} – {dates.max():%Y-%m-%d}"))
+    if tid is not None:
+        rows.append((L["orders"], f"{d[tid].nunique():,}"))
+    if cust is not None:
+        rows.append((L["customers"], f"{d[cust].nunique():,}"))
+    if rev is not None:
+        rows.append((L["revenue"], f(d[rev].sum())))
+    if profit is not None:
+        rows.append((L["profit"], f(d[profit].sum())))
+        if rev is not None and d[rev].sum():
+            rows.append((L["margin"], f"{d[profit].sum() / d[rev].sum() * 100:.1f}%"))
+    if qty is not None:
+        rows.append((L["units"], f(d[qty].sum())))
+    if money is not None and tid is not None:
+        rows.append((L["aov"], f(d.groupby(tid)[money].sum().mean())))
+    if money is not None and cust is not None:
+        rows.append((L["per_customer"], f(d.groupby(cust)[money].sum().mean())))
+    status = r.get("status")
+    for c in d.columns:  # every category column: its top value by money (or by row count)
+        s = d[c]
+        if c in (dc, status, tid, cust) or pd.api.types.is_numeric_dtype(s) or not 2 <= s.nunique() <= 30:
+            continue
+        by = d.groupby(c)[money].sum() if money is not None else s.value_counts()
+        total = by.sum()
+        share = f" ({by.max() / total * 100:.1f}%)" if total else ""
+        rows.append((L["top"].format(g=c), f"{by.idxmax()} = {f(by.max())}{share}" if money is not None
+                     else f"{by.idxmax()} ({L['most_rows']}, {by.max():,})"))
+    product = r.get("product")
+    if qty is not None and product is not None:
+        units = d.groupby(product)[qty].sum()
+        rows.append((L["best_seller"].format(g=product), f"{units.idxmax()} = {f(units.max())}"))
+    if cust is not None and money is not None:
+        top = d.groupby(cust)[money].sum()
+        rows.append((L["top_customer"], f"{top.idxmax()} = {f(top.max())} ({top.max() / top.sum() * 100:.1f}%)"))
+    if dates is not None and dates.notna().any() and money is not None:
+        monthly = d[money].groupby(dates.dt.to_period("M")).sum()
+        if len(monthly) > 1:
+            rows.append((L["best_month"], f"{monthly.idxmax()} = {f(monthly.max())}"))
+            rows.append((L["worst_month"], f"{monthly.idxmin()} = {f(monthly.min())}"))
+            last, prev = monthly.iloc[-1], monthly.iloc[-2]
+            partial = f", {L['partial']}" if dates.max() < dates.max() + pd.offsets.MonthEnd(0) else ""
+            change = f" ({(last / prev - 1) * 100:+.1f}% {L['vs']} {monthly.index[-2]}{partial})" if prev else ""
+            rows.append((L["last_month"], f"{monthly.index[-1]} = {f(last)}{change}"))
+        daily = d[money].groupby(dates.dt.normalize()).sum()
+        if daily.index.day_of_week.nunique() > 1:
+            per_day = daily.groupby(daily.index.day_name()).mean()
+            day = per_day.idxmax()
+            rows.append((L["busiest"], f"{day} ({HARI.get(day, day)}): {f(per_day.max())} / "
+                                       f"{'hari' if language == 'id' else 'day'}"))
+    if status is not None:
+        counts = d.groupby(status)[tid].nunique() if tid is not None else d[status].value_counts()
+        for v, n in counts.sort_values().items():
+            if n < counts.max():  # the usual status (Completed) is implied; show the exceptions
+                rows.append((L["status"].format(v=v), f"{n:,} ({n / counts.sum() * 100:.1f}%)"))
+    rows.append((L["dup"], f"{int(d.duplicated().sum()):,}"))
+    missing = d.isna().sum()
+    missing = missing[missing > 0].sort_values(ascending=False)
+    rows.append((L["missing"], ", ".join(f"{c} {n:,}" for c, n in missing.head(3).items()) if len(missing) else "0"))
+    out = pd.DataFrame(rows, columns=["metric", "value"])
+    return ToolResult("\n".join(f"- **{k}**: {v}" for k, v in rows), table=out)
+
+
 def weekday_pattern(df, date_column, value_column, where=None):
     d = _filtered(df, where)
     vc = _numeric(d, value_column)
@@ -558,6 +679,7 @@ def _schema(name, desc, props=None, required=()):
 
 TOOLS: dict[str, tuple[Callable, dict]] = {
     "profile": (profile, _schema("profile", "Overview of the dataset: columns, types, missing values, duplicates.")),
+    "summary": (summary, _schema("summary", "Business summary in one call: totals, profit margin, average order value, top value of each category, best/latest month, busiest day, order status, data quality. Use for 'summary', 'ringkasan', 'key numbers'.", {"where": _WHERE, "language": _enum("en", "id")})),
     "clean_missing": (clean_missing, _schema("clean_missing", "Handle missing values. Creates a new dataset version.",
                       {"strategy": _enum("drop", "mean", "median", "mode", "value"), "column": _STR, "value": _STR}, ["strategy"])),
     "drop_duplicates": (drop_duplicates, _schema("drop_duplicates", "Remove duplicate rows. Creates a new dataset version.", {"subset": _COLS})),
@@ -579,8 +701,13 @@ TOOLS: dict[str, tuple[Callable, dict]] = {
                   "E.g. 'total revenue' -> agg='sum', column='revenue'; 'how many orders' -> agg='count'; "
                   "'how many employees left' -> agg='count', where=[{column:'left_company', op:'==', value:'Yes'}]; "
                   "'how many missing values in X' -> agg='count', column='X' (reports filled and missing); "
-                  "'total laba bulan Maret 2026' -> agg='sum', column='laba', where=[{column:'tanggal', op:'==', value:'2026-03'}].",
-                  {"agg": _AGG, "column": _STR, "where": _WHERE}, ["agg"])),
+                  "'total laba bulan Maret 2026' -> agg='sum', column='laba', where=[{column:'tanggal', op:'==', value:'2026-03'}]. "
+                  "When one order has several rows, use per: 'average order value' -> agg='mean', column='revenue', "
+                  "per='order_id' (totals per order, then their mean); 'median revenue per customer' -> agg='median', "
+                  "column='revenue', per='customer'; 'orders per customer' -> agg='mean', column='order_id', per='customer'.",
+                  {"agg": _AGG, "column": _STR, "where": _WHERE,
+                   "per": {"type": "string", "description": "Optional: total per this column (order ID, customer) first."}},
+                  ["agg"])),
     "pivot": (pivot, _schema("pivot", "Pivot table: rows = index, columns = columns, cells = agg of values.",
               {"index": _STR, "columns": _STR, "values": _STR, "agg": _AGG, "where": _WHERE}, ["index", "columns", "values"])),
     "describe": (describe, _schema("describe", "Summary statistics (count, mean, std, min, quartiles, max).", {"columns": _COLS, "where": _WHERE})),

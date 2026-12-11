@@ -246,3 +246,45 @@ def test_order_lines_count_distinct_orders():
     d = pd.DataFrame({"ORDERNUMBER": [1, 1, 2, 3, 3, 3], "SALES": [5.0] * 6, "CUSTOMERNAME": list("aabccc")})
     assert "**3** distinct orders" in answer("How many orders are there?", d)[0]
     assert "**3** distinct customers" in answer("How many distinct customers are there?", d)[0]
+
+
+def _order_lines():
+    import pandas as pd
+    return pd.DataFrame({"Order ID": ["A", "A", "B", "C", "C", "C", "D"],
+                         "Customer Name": ["x", "x", "y", "x", "x", "x", "z"],
+                         "Sales Rep": ["Ani", "Ani", "Budi", "Ani", "Ani", "Ani", "Budi"],
+                         "Status": ["Done", "Done", "Returned", "Done", "Done", "Done", "Done"],
+                         "Revenue": [10.0, 20.0, 5.0, 1.0, 2.0, 3.0, 100.0]})
+
+
+def test_per_order_and_per_customer():
+    from eval.run_eval import is_correct
+    d = _order_lines()  # order totals: A 30, B 5, C 6, D 100; customer totals: x 36, y 5, z 100
+    assert is_correct(answer("What is the average order value?", d)[0], 35.25)
+    assert is_correct(answer("What is the median order value?", d)[0], 18.0)
+    assert is_correct(answer("Berapa rata-rata pendapatan per pelanggan?", d)[0], 47.0)
+    assert is_correct(answer("How many orders per customer on average?", d)[0], 4 / 3)
+    assert "**2** of 3 customers ordered only once" in answer("How many customers ordered only once?", d)[0]
+    assert "**3** distinct customers" in answer("How many customers do we have?", d)[0]
+    assert is_correct(answer("What is the average revenue per order line?", d)[0], 141 / 7)  # per row
+    assert plan("What is the median revenue?", d) is None  # a median of rows: not handled by the parser
+
+
+def test_orders_counted_once_and_sales_rep_is_not_revenue():
+    d = _order_lines()
+    assert "25.0%" in answer("What percentage of orders were returned?", d)[0]  # 1 of 4 orders, not 1 of 7 rows
+    p = plan("Which sales rep has the most returned orders?", d)
+    assert p.args["agg"] == "nunique" and "column" in p.args and p.args["column"] == "Order ID"
+    assert plan("Which sales rep made the most sales?", d).args["column"] == "Revenue"
+
+
+def test_summary_has_the_key_numbers_and_respects_filters():
+    import pandas as pd
+    d = _order_lines().assign(Date=["2025-01-02", "2025-01-02", "2025-01-03", "2025-02-04", "2025-02-04",
+                                    "2025-02-04", "2025-03-05"], City=["Jakarta", "Jakarta", "Bandung", "Jakarta", "Jakarta", "Jakarta", "Bandung"])
+    text = answer("Give me a summary", d)[0]
+    assert "**Orders**: 4" in text and "**Customers**: 3" in text and "**Total revenue**: 141" in text
+    assert "**Average order value**: 35.25" in text and "**Returned orders**: 1 (25.0%)" in text
+    assert "**Top City**: Bandung = 105 (74.5%)" in text and "**Best month**: 2025-03 = 100" in text
+    jkt = answer("Ringkasan untuk Jakarta", d)[0]
+    assert jkt.startswith("Ringkasan untuk Jakarta") and "**Total pendapatan**: 36" in jkt

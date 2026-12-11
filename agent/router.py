@@ -29,7 +29,7 @@ generate generated generates make makes made bring brings brought earn earns ear
 got placed came come comes pay pays paid s wear wears wearing than people across years sepanjang
 apa yang mana berapa siapa di dari ke pada dengan untuk ini itu saja ada adalah kah punya kita saya kami toko harian
 memberi memberikan menghasilkan dapat sebesar seluruh semua keseluruhan nilai sekarang saat dalam memakai pakai
-badan orang
+badan orang during selama we us
 """.split())
 TOP = {"most", "highest", "biggest", "largest", "best", "top", "busiest", "maximum", "max", "tertinggi", "terbesar", "terbanyak",
        "terlaris", "teratas", "ramai", "teramai"}
@@ -114,8 +114,25 @@ buat buatkan tampilkan gambar gambarkan over time monthly bulanan bulan month we
 hari day yearly annual tahunan tahun year years the""".split())
 # not for the parser: comparisons, statistics it doesn't do, and anything that asks to CHANGE the data
 VETO = re.compile(r"\b(or|atau|vs|versus|compare|bandingkan|correlation|korelasi|outliers?|forecast|prediksi|ramal|"
-                  r"clean|bersihkan|remove|hapus|buang|delete|drop|fill|isi|between|antara|median|without|tanpa|"
+                  r"clean|bersihkan|remove|hapus|buang|delete|drop|fill|isi|between|antara|without|tanpa|"
                   r"except|kecuali|not|bukan|tidak|left the|keluar)\b", re.I)
+
+# one order or customer spans several rows: "average order value" = revenue totalled per order, then averaged
+MEASURES_ALL = set().union(*MEASURES.values())
+ENTITY_ORDER = r"orders?|pesanan|transaksi|transactions?|invoices?|nota|faktur"
+ENTITY_CUSTOMER = r"customers?|pelanggan|pembeli|buyers?|klien|clients?"
+PER_ENTITY = re.compile(rf"\bper ({ENTITY_ORDER}|{ENTITY_CUSTOMER})\b(?! (lines?|rows?|items?|baris))", re.I)
+ORDER_VALUE = re.compile(r"\b(order|transaction|basket|cart)s? (value|size|amount)s?\b|\bnilai (pesanan|transaksi|order|"
+                         r"belanja)\b|\baov\b", re.I)
+ROW_UNIT = re.compile(r"\bper (order |transaction )?(lines?|rows?|baris)\b", re.I)  # "per order line" = per row
+ONCE = re.compile(r"\b(only|just|hanya|cuma) (once|one time|sekali)\b|\bsekali saja\b|\bmore than once\b|"
+                  r"\blebih dari sekali\b|\brepeat\b|\bberulang\b", re.I)
+BUY_WORDS = {"ordered", "order", "bought", "buy", "purchased", "purchase", "beli", "membeli", "belanja", "berbelanja",
+             "memesan", "pesan", "only", "just", "once", "one", "time", "hanya", "cuma", "sekali", "more", "than",
+             "lebih", "repeat", "berulang", "customers", "customer", "pelanggan", "pembeli", "buyers", "buyer"}
+
+SUMMARY = re.compile(r"\b(summary|summari[sz]e|ringkasan|rangkuman|ringkas|rangkum|ikhtisar|key (numbers|metrics|figures)|"
+                     r"(business|sales) overview)\b", re.I)
 
 
 def _words(q: str) -> list[str]:
@@ -153,6 +170,8 @@ class Plan:
 
 def plan(question: str, df: pd.DataFrame) -> Plan | None:
     """A Plan if this is a frequent question type that the parser fully understands, else None."""
+    if SUMMARY.search(question):  # "give me a summary", "ringkasan penjualan 2026", "summary for Jakarta"
+        return _summary_plan(question, df)
     if VETO.search(question):
         return None
     words = _words(question)
@@ -280,7 +299,7 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             cands = []  # (length of the matching name, is a *name* column, column, name)
             for c in df.columns:
                 s = df[c]
-                if pd.api.types.is_numeric_dtype(s) or c in values or c == measure or s.nunique() > 50:
+                if pd.api.types.is_numeric_dtype(s) or c in values or c in (measure, col_of.get("transaction_id")) or s.nunique() > 50:
                     continue
                 if s.nunique() == s.notna().sum() and len(s) > 5:
                     continue  # every value different: an ID or text-as-number column, not a category
@@ -306,6 +325,26 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             return None
         if found:
             _, group, group_word = found[0]
+    if measure is not None and group is not None and measure_word in _name_words(group) \
+            and not (ws_meas & MEASURES_ALL) - _name_words(group) and words.count(measure_word) < 2:
+        measure, measure_word = None, None  # "sales" in "Sales Rep" names the group, it isn't the revenue
+    entity, entity_word = None, None
+    per_m, ov, once = PER_ENTITY.search(question), ORDER_VALUE.search(question), ONCE.search(question)
+    if ROW_UNIT.search(question):
+        used |= set(_words(ROW_UNIT.search(question).group(0)))
+    elif ov or per_m or once:
+        is_order = bool(ov) or (per_m is not None and re.fullmatch(ENTITY_ORDER, per_m.group(1).lower()) is not None)
+        entity = col_of.get("transaction_id" if is_order else "customer")
+        if entity is None or (once and is_order):
+            return None
+        entity_word = ("pesanan" if idn else "order") if is_order else ("pelanggan" if idn else "customer")
+        used |= set(_words((ov or per_m or once).group(0))) | {"per", "value", "size", "amount", "nilai", "median"}
+        if once:
+            used |= BUY_WORDS
+        if group == entity:
+            group = None
+    if "median" in ws and entity is None:
+        return None  # a median of rows is rarely what a sales question means; only per order/customer for now
     counting = bool(ws & (COUNT_NOUNS | COUNT_WORDS))
     used |= ws & (COUNT_NOUNS | COUNT_WORDS)
     if not col_of.get("quantity") and ws & SALES_VERBS:  # one row per sale: "sold the most cars" counts rows
@@ -340,8 +379,15 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         filters.append({"column": dc, "op": "==", "value": period})
     where = filters or None
 
+    if entity is not None:
+        if group is not None or PERCENT.search(question):
+            return None  # "average order value by city": two steps plus a breakdown, let the model try
+        return _per_entity_plan(entity, entity_word, measure, measure_word, avg, "median" in ws, direction, once, ws,
+                                col_of, where, filters, idn)
     if PERCENT.search(question):  # "what percentage of people wear size L" / "berapa persen pendapatan dari GoFood"
-        return _share_plan(values, filters, measure, measure_word, idn)
+        tid = col_of.get("transaction_id")
+        orders = tid if measure is None and ws & ORDER_NOUNS and tid is not None and df[tid].duplicated().any() else None
+        return _share_plan(values, filters, measure, measure_word, idn, orders)
     if per:
         if group is not None:
             return None  # "per month per store": two breakdowns at once, let the model handle it
@@ -355,7 +401,8 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         return Plan("weekday_pattern", {"date_column": dc, "value_column": m, "where": where},
                     lambda r: _weekday_answer(r, direction, idn))
 
-    if distinct and group is not None and direction is None and measure is None:  # "how many distinct customers"
+    customers = HOW_MANY.search(question) and group is not None and group == col_of.get("customer")
+    if (distinct or customers) and group is not None and direction is None and measure is None:  # "how many customers"
         return Plan("value_counts", {"column": group, "where": where}, lambda r: _distinct_answer(r, group_word, idn, filters))
     if group is not None:
         if direction is None or (measure is None and (not counting or group == "month")):
@@ -364,6 +411,9 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         args = {"by": [group], "agg": agg, "where": where}
         if measure is not None:
             args["column"] = measure
+        tid = col_of.get("transaction_id")
+        if measure is None and ws & ORDER_NOUNS and tid is not None and df[tid].duplicated().any():
+            args.update(agg="nunique", column=tid)  # "most cancelled orders": each order once, not each order line
         if measure is None:
             what = "jumlah" if idn else "count"
         else:
@@ -478,6 +528,55 @@ def _per_period_plan(kind, col_of, dc, measure, measure_word, avg, avg_col, coun
     return Plan("group_aggregate", args, render)
 
 
+def _per_entity_plan(entity, entity_word, measure, measure_word, avg, median, direction, once, ws, col_of, where,
+                     filters, idn):
+    """Average order value, median revenue per customer, orders per customer, customers who ordered only once."""
+    tid = col_of.get("transaction_id")
+    w = _where_text(filters, idn)
+    if once:
+        if tid is None:
+            return None
+        repeat = bool(re.search(r"more than|lebih dari|repeat|berulang", once.group(0), re.I))
+
+        def render_once(r):
+            t = r.table
+            n = int((t[t.columns[1]] > 1).sum() if repeat else (t[t.columns[1]] == 1).sum())
+            what = (("memesan lebih dari sekali" if repeat else "hanya memesan sekali") if idn else
+                    ("ordered more than once" if repeat else "ordered only once"))
+            return (f"**{n:,}** dari {len(t):,} pelanggan {what}{w} ({n / len(t) * 100:.1f}%)." if idn else
+                    f"**{n:,}** of {len(t):,} customers {what}{w} ({n / len(t) * 100:.1f}%).")
+        return Plan("aggregate", {"agg": "count", "column": tid, "per": entity, "where": where}, render_once)
+    if measure is None:
+        if entity_word in ("order", "pesanan"):
+            measure, measure_word = col_of.get("revenue"), "pendapatan" if idn else "revenue"
+        elif ws & ORDER_NOUNS and tid is not None:  # "orders per customer"
+            measure, measure_word = tid, "pesanan" if idn else "orders"
+        if measure is None:
+            return None
+    agg = "median" if median else {"top": "max", "bottom": "min"}.get(direction, "mean")
+
+    def render(r):
+        value = re.search(r"values: ([\-\d,]+(?:\.\d+)?)\.", r.text).group(1)
+        n = re.search(r"over ([\d,]+) ", r.text).group(1)
+        label = ({"mean": "Rata-rata", "median": "Median", "max": "Tertinggi", "min": "Terendah"} if idn else
+                 {"mean": "Average", "median": "Median", "max": "Highest", "min": "Lowest"})[agg]
+        return (f"{label} {measure_word} per {entity_word}{w}: **{value}** (dari {n} {entity_word})." if idn else
+                f"{label} {measure_word} per {entity_word}{w}: **{value}** (over {n} {entity_word}s).")
+    return Plan("aggregate", {"agg": agg, "column": measure, "per": entity, "where": where}, render)
+
+
+def _summary_plan(question, df):
+    """Filters still apply: a summary 'for 2026' or 'for Jakarta'. Other words don't change what a summary is."""
+    where = [{"column": c, "op": "==", "value": v} for c, v in mentioned_values(question, df).items()]
+    period, dc = mentioned_period(question), columns_by_role(df).get("date") or date_column(df)
+    if period and dc is not None:
+        where.append({"column": dc, "op": "==", "value": period})
+    idn = indonesian(question) or bool(re.search(r"\b(ringkasan|rangkuman|ringkas|rangkum|ikhtisar)\b", question, re.I))
+    w = _where_text(where, idn)
+    head = (f"Ringkasan{w}:" if idn else f"Summary{w}:")
+    return Plan("summary", {"where": where or None, "language": "id" if idn else "en"}, lambda r: f"{head}\n{r.text}")
+
+
 def _duplicates_plan(idn):
     def render(r):
         n = f"{int(re.search(r'([\d,]+) duplicate rows', r.text).group(1).replace(',', '')):,}"
@@ -513,8 +612,8 @@ def _missing_plan(question, df, idn, values, conds):
     return Plan("aggregate", {"agg": "count", "column": col, "where": where or None}, render)
 
 
-def _share_plan(values, filters, measure, measure_word, idn):
-    """Share of rows (or of a measure's total) for the ONE value the question names."""
+def _share_plan(values, filters, measure, measure_word, idn, orders=None):
+    """Share of rows (or of a measure's total, or of distinct orders) for the ONE value the question names."""
     if len(values) != 1:
         return None
     col, val = next(iter(values.items()))
@@ -522,6 +621,8 @@ def _share_plan(values, filters, measure, measure_word, idn):
     args = {"by": [col], "agg": "sum" if measure is not None else "count", "where": others or None}
     if measure is not None:
         args["column"] = measure
+    elif orders is not None:  # one order spans several rows: count each order once
+        args.update(agg="nunique", column=orders)
 
     def render(r):
         t = r.table
@@ -530,6 +631,10 @@ def _share_plan(values, filters, measure, measure_word, idn):
             return "Tidak ada data yang cocok." if idn else "No rows match."
         n, total, pct = row.iloc[0][t.columns[1]], t[t.columns[1]].sum(), row.iloc[0]["share_pct"]
         what = (measure_word or "") if measure is not None else ("baris" if idn else "rows")
+        w = _where_text(others, idn)
+        if orders is not None:  # the total of distinct orders isn't in the table: give the count only
+            return (f"**{val}**: **{pct}%** dari semua pesanan{w} ({_fmt(n)} pesanan)." if idn else
+                    f"**{val}**: **{pct}%** of all orders{w} ({_fmt(n)} orders).")
         w = _where_text(others, idn)
         return (f"**{val}**: **{pct}%** dari total {what}{w} ({_fmt(n)} dari {_fmt(total)})." if idn else
                 f"**{val}**: **{pct}%** of all {what}{w} ({_fmt(n)} of {_fmt(total)}).")

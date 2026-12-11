@@ -26,7 +26,7 @@ def test_buttons_match_the_dataset():
     shop = labels(pd.read_csv(SAMPLES / "toko_sembako.csv"))
     assert "Restock list" in shop and "Best sellers" in shop and "Monthly revenue chart" in shop
     assert "Restock list" not in labels(pd.read_csv(SAMPLES / "sales_id.csv"))  # no stock column
-    assert labels(pd.read_csv(SAMPLES / "employees.csv")) == ["Overview", "Clean data",
+    assert labels(pd.read_csv(SAMPLES / "employees.csv")) == ["Overview", "Clean data", "Summary",
                                                               "Average salary by department"]
 
 

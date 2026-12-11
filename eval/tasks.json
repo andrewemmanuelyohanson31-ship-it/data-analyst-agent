@@ -14,7 +14,7 @@
   {"dataset": "sales_id.csv", "question": "How many outliers are in quantity using the IQR method?", "expected": "(lambda s: int(((s < s.quantile(.25) - 1.5*(s.quantile(.75)-s.quantile(.25))) | (s > s.quantile(.75) + 1.5*(s.quantile(.75)-s.quantile(.25)))).sum()))(df.quantity)"},
   {"dataset": "sales_id.csv", "question": "What is the correlation between quantity and revenue?", "expected": "round(df.quantity.corr(df.revenue), 2)"},
   {"dataset": "sales_id.csv", "question": "What is the average customer age?", "expected": "df.customer_age.mean()", "core": true},
-  {"dataset": "sales_id.csv", "question": "Which city has the fewest orders?", "expected": "df.city.value_counts().idxmin()", "value": "df.city.value_counts().min()", "core": true},
+  {"dataset": "sales_id.csv", "question": "Which city has the fewest orders?", "expected": "df.groupby('city').order_id.nunique().idxmin()", "value": "df.groupby('city').order_id.nunique().min()", "core": true},
   {"dataset": "sales_id.csv", "question": "What percentage of orders were paid with QRIS?", "expected": "(df.payment_method=='QRIS').mean()*100"},
   {"dataset": "sales_id.csv", "question": "What is the median unit price of Electronics products?", "expected": "df[df.category=='Electronics'].unit_price.median()"},
   {"dataset": "sales_id.csv", "question": "Which product sold the most units in Surabaya?", "expected": "df[df.city=='Surabaya'].groupby('product').quantity.sum().idxmax()", "value": "df[df.city=='Surabaya'].groupby('product').quantity.sum().max()", "core": true},

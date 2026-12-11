@@ -223,3 +223,11 @@ def test_no_rows_hint_names_the_column_that_has_the_value():
     for where in ([{"column": "Model", "op": "==", "value": "Lexus"}], [{"column": "Model", "op": "in", "value": ["Lexus"]}]):
         with pytest.raises(ToolError, match="'Lexus' is a value of column 'Company'"):
             run_tool("aggregate", d, {"agg": "mean", "column": "income", "where": where})
+
+
+def test_aggregate_per_entity():
+    d = pd.DataFrame({"order": ["a", "a", "b"], "cust": ["x", "x", "y"], "rev": [1.0, 2.0, 9.0]})
+    r = run_tool("aggregate", d, {"agg": "mean", "column": "rev", "per": "order"})
+    assert "6.00" in r.text and list(r.table["total 'rev'"]) == [9.0, 3.0]  # (3 + 9) / 2
+    assert "2 of them have exactly 1" in run_tool("aggregate", d, {"agg": "mean", "column": "order", "per": "cust"}).text
+    assert run_tool("group_aggregate", d, {"by": ["cust"], "agg": "nunique", "column": "order"}).table.share_pct.tolist() == [50.0, 50.0]
