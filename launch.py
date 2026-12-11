@@ -156,19 +156,36 @@ def launch() -> None:
 
 # ---------- one-time install ----------
 
-def make_icon() -> Path:
-    """Draw a simple chart icon (PNG + ICO) with Pillow, which matplotlib already installs."""
+def draw_logo(size: int = 256):
+    """The app icon: the white chat-bubble mark (assets/logo.svg, same 64-unit geometry) on a black rounded tile."""
     from PIL import Image, ImageDraw
 
+    ss = 4  # draw 4x larger, then shrink: smooth edges without anti-aliasing support in ImageDraw
+    big = size * ss
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, big - 1, big - 1), radius=round(big * 0.225), fill=(10, 10, 10, 255))
+    k = big * 0.72 / 64  # the 64-unit mark fills 72% of the tile, centred
+    o = (big - 64 * k) / 2
+    p = lambda *xy: [o + v * k for v in xy]  # noqa: E731  (grid units -> pixels)
+    white, black = (255, 255, 255, 255), (10, 10, 10, 255)
+    d.ellipse(p(29, 2.75, 35, 8.75), fill=white)  # antenna
+    d.rectangle(p(30.5, 5.75, 33.5, 15), fill=white)
+    d.rounded_rectangle(p(4.5, 14, 59.5, 51), radius=12 * k, fill=white)  # bubble
+    d.polygon([tuple(p(16.25, 50.5)), tuple(p(27.25, 50.5)), tuple(p(14.5, 61.25))], fill=white)
+    for x in (20, 38):  # eyes, knocked out
+        d.rounded_rectangle(p(x, 21.5, x + 6, 29.5), radius=3 * k, fill=black)
+    for x, top in ((21.5, 40.5), (29.5, 37.5), (37.5, 34.5)):  # rising bars, rounded tops only
+        d.rounded_rectangle(p(x, top, x + 5, 44.5), radius=1.25 * k, fill=black)
+        d.rectangle(p(x, top + 2, x + 5, 44.5), fill=black)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def make_icon() -> Path:
+    """Write the app icon (PNG + ICO) with Pillow, which matplotlib already installs."""
     out = ROOT / "assets"
     out.mkdir(exist_ok=True)
-    img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((8, 8, 248, 248), radius=48, fill=(29, 78, 216))
-    for i, h in enumerate((70, 120, 95, 160)):  # bar chart
-        x = 48 + i * 44
-        d.rounded_rectangle((x, 208 - h, x + 30, 208), radius=6, fill=(255, 255, 255))
-    d.line([(63, 120), (107, 72), (151, 98), (195, 40)], fill=(250, 204, 21), width=10, joint="curve")
+    img = draw_logo(256)
     img.save(out / "icon.png")
     img.save(out / "icon.ico", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     return out

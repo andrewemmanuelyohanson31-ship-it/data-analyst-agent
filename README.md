@@ -1,4 +1,6 @@
-# 📊 Data Analyst Agent
+<img src="assets/logo.svg" width="56" alt="">
+
+# Data Analyst Agent
 
 An AI agent that does the everyday work of a data analyst on your CSV/Excel files — cleaning, summarising,
 grouping, finding outliers, trends, forecasts and charts — answering questions in **English or Indonesian**.
@@ -26,7 +28,7 @@ question ─► model picks a tool + arguments ─► tested pandas code runs �
   customers who ordered only once. "How many orders / customers" counts each one once, not each order line.
 - **Margins:** profit margin overall or by group, always total profit ÷ total revenue.
 - **Comparisons:** "how much more did Offline make than Online", "change from Q1 2025 to Q1 2026", "H1 vs H1",
-  with a ⚠️ when a period isn't fully in the data.
+  with a note when a period isn't fully in the data.
 - **Filters:** quarters and halves ("second half of 2025"), "A and B" together ("Jawa dan Sumatera"),
   top-N share ("share of revenue from the top 10 customers").
 - **Shop questions:** restock, "how much stock is left".
@@ -75,19 +77,19 @@ appear when the data supports them (no stock column, no *Restock list*):
 
 | Button | Runs |
 |---|---|
-| 📋 Overview | `profile` |
-| 🧹 Clean data | `drop_duplicates`, fill numbers with the median, text with the most common value (Undo works; nothing changes → *"Nothing to clean"*) |
-| 📝 Summary | `summary`: the key business numbers in one answer (below) |
-| 💰 Total *revenue* | `aggregate` sum |
-| 📈 Monthly *revenue* chart | `chart` line by month |
-| 🏆 Best sellers / 🐢 Slow sellers | `group_aggregate` units sold per product |
-| 📊 *revenue* by *category* | `chart` bar (for employee data: average salary by department) |
-| 📅 Busy & quiet days | `weekday_pattern` |
-| 📦 Restock list | `restock` |
+| Overview | `profile` |
+| Clean data | `drop_duplicates`, fill numbers with the median, text with the most common value (Undo works; nothing changes → *"Nothing to clean"*) |
+| Summary | `summary`: the key business numbers in one answer (below) |
+| Total *revenue* | `aggregate` sum |
+| Monthly *revenue* chart | `chart` line by month |
+| Best sellers / Slow sellers | `group_aggregate` units sold per product |
+| *revenue* by *category* | `chart` bar (for employee data: average salary by department) |
+| Busy & quiet days | `weekday_pattern` |
+| Restock list | `restock` |
 
 ### Business summary
 
-Ask *"give me a summary"* / *"ringkasan"*, or click **📝 Summary**. One answer holds the numbers people ask for
+Ask *"give me a summary"* / *"ringkasan"*, or click **Summary**. One answer holds the numbers people ask for
 most, built from the column roles, so it works on any sales export:
 - **Size and dates:** rows, the period covered, orders, customers.
 - **Totals:** revenue, profit and margin, units sold.

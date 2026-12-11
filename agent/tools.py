@@ -14,6 +14,16 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker  # noqa: F401  (axis number format)
 import numpy as np
 import pandas as pd
+from cycler import cycler
+
+plt.rcParams.update({  # the app's black-and-white look (docs/design.md): ink, greys, hairline axes
+    "axes.prop_cycle": cycler(color=["#0A0A0A", "#737373", "#A3A3A3", "#404040", "#D4D4D4"]),
+    "axes.edgecolor": "#D4D4D4", "axes.spines.top": False, "axes.spines.right": False,
+    "axes.grid": True, "axes.axisbelow": True, "grid.color": "#EEEEEE", "grid.linewidth": 0.8,
+    "axes.labelcolor": "#404040", "xtick.color": "#525252", "ytick.color": "#525252",
+    "axes.titleweight": "semibold", "axes.titlesize": 12, "font.size": 10,
+    "figure.facecolor": "white", "axes.facecolor": "white",
+})
 
 
 class ToolError(Exception):
@@ -691,7 +701,8 @@ def chart(df, kind, x=None, y=None, agg="sum", where=None):
     except Exception:
         plt.close(fig)
         raise
-    ax.set_title(f"{kind}: {y or ''} {'by ' + str(x) if x and y else x or ''}".strip())
+    title = f"{y} by {x}" if x and y else str(y or x or "")  # "Revenue by month", not "line: revenue by month"
+    ax.set_title(title[:1].upper() + title[1:], loc="left")
     if kind in ("bar", "line"):  # 70,000,000 instead of "7.0 1e7"
         ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
     if data is None or data.empty:

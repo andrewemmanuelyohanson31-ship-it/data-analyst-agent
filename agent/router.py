@@ -739,8 +739,8 @@ def _compare(question, df):
                 if idn else f"{what}: {la} = {_fmt(a)} vs {lb} = {_fmt(b)}. Difference: **{_fmt(a - b)}** "
                 f"({la} is {pct} vs {lb}).")
     if partial:  # 2026 with only Jan-Jun in the data is not a fair year to compare
-        text += (f" ⚠️ Data hanya mencakup {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, jadi {', '.join(partial)} belum lengkap."
-                 if idn else f" ⚠️ The data only covers {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, so {', '.join(partial)} is "
+        text += (f" Catatan: data hanya mencakup {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, jadi {', '.join(partial)} belum lengkap."
+                 if idn else f" Note: the data only covers {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, so {', '.join(partial)} is "
                  f"incomplete.")
     return text, "compare", args, result
 

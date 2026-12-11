@@ -54,42 +54,42 @@ def _clean_summary(results):
 def available(df: pd.DataFrame) -> list[Action]:
     """The actions that make sense for this dataset, in button order."""
     c = _columns(df)
-    out = [Action("📋 Overview", [("profile", {})]),
-           Action("🧹 Clean data", [("drop_duplicates", {}), ("clean_missing", {"strategy": "median"}),
+    out = [Action("Overview", [("profile", {})]),
+           Action("Clean data", [("drop_duplicates", {}), ("clean_missing", {"strategy": "median"}),
                                     ("clean_missing", {"strategy": "mode"})],
                   _clean_summary),
-           Action("📝 Summary", [("summary", {})], lambda rs: "Summary:\n" + rs[0].text)]
+           Action("Summary", [("summary", {})], lambda rs: "Summary:\n" + rs[0].text)]
     money = c["revenue"] or c["profit"]
     word = "revenue" if c["revenue"] else "profit"  # label by meaning: "Total revenue", not "Total Subtotal"
     if money:
-        out.append(Action(f"💰 Total {word}", [("aggregate", {"agg": "sum", "column": money})]))
+        out.append(Action(f"Total {word}", [("aggregate", {"agg": "sum", "column": money})]))
     if c["date"] and money:
-        out.append(Action(f"📈 Monthly {word} chart", [("chart", {"kind": "line", "x": "month", "y": money, "agg": "sum"})],
+        out.append(Action(f"Monthly {word} chart", [("chart", {"kind": "line", "x": "month", "y": money, "agg": "sum"})],
                           lambda rs: _high_low(rs[0], f"Monthly {money}. ")))
     purchases = c["supplier"] and not c["revenue"]  # a purchase log: quantities were bought, not sold
     if c["product"] and c["quantity"] and purchases:
-        out.append(Action("📦 Most bought items", [("group_aggregate", {"by": [c["product"]], "column": c["quantity"],
+        out.append(Action("Most bought items", [("group_aggregate", {"by": [c["product"]], "column": c["quantity"],
                                                                         "agg": "sum"})],
                           lambda rs: _high_low(rs[0], f"Units bought ({c['quantity']}) per {c['product']}. ")))
     elif c["product"] and c["quantity"]:
         by_product = {"by": [c["product"]], "column": c["quantity"], "agg": "sum"}
-        out.append(Action("🏆 Best sellers", [("group_aggregate", by_product)],
+        out.append(Action("Best sellers", [("group_aggregate", by_product)],
                           lambda rs: _high_low(rs[0], f"Units sold ({c['quantity']}) per {c['product']}. ")))
-        out.append(Action("🐢 Slow sellers", [("group_aggregate", by_product)],
+        out.append(Action("Slow sellers", [("group_aggregate", by_product)],
                           lambda rs: f"Slowest seller: **{rs[0].table.iloc[-1, 0]}** = {_fmt(rs[0].table.iloc[-1, 1])} "
                                      f"{c['quantity']} (table: best to slowest)."))
     group = c["category"] or c["department"] or c["city"] or c["product"]
     if group and money:
-        out.append(Action(f"📊 {word.capitalize()} by {group}", [("chart", {"kind": "bar", "x": group, "y": money, "agg": "sum"})],
+        out.append(Action(f"{word.capitalize()} by {group}", [("chart", {"kind": "bar", "x": group, "y": money, "agg": "sum"})],
                           lambda rs: _high_low(rs[0], f"{money} by {group}. ")))
     elif group and c["salary"]:  # e.g. an employee list: no sales, but pay per group is the usual question
-        out.append(Action(f"📊 Average salary by {group}",
+        out.append(Action(f"Average salary by {group}",
                           [("chart", {"kind": "bar", "x": group, "y": c["salary"], "agg": "mean"})],
                           lambda rs: _high_low(rs[0], f"Average {c['salary']} by {group}. ")))
     if c["date"] and money:
-        out.append(Action("📅 Busy & quiet days", [("weekday_pattern", {"date_column": c["date"], "value_column": money})]))
+        out.append(Action("Busy & quiet days", [("weekday_pattern", {"date_column": c["date"], "value_column": money})]))
     if c["date"] and c["product"] and c["quantity"] and c["stock"]:
-        out.append(Action("📦 Restock list", [("restock", {"date_column": c["date"], "product_column": c["product"],
+        out.append(Action("Restock list", [("restock", {"date_column": c["date"], "product_column": c["product"],
                                                          "quantity_column": c["quantity"], "stock_column": c["stock"]})]))
     return out
 

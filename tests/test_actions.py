@@ -10,7 +10,7 @@ SAMPLES = Path(__file__).parent.parent / "samples"
 
 
 def labels(df):
-    return [a.label.split(" ", 1)[1] for a in available(df)]
+    return [a.label for a in available(df)]
 
 
 @pytest.mark.parametrize("name", ["toko_sembako.csv", "sales_id.csv", "employees.csv"])
@@ -50,7 +50,7 @@ def test_clean_data_on_clean_data_adds_no_versions():
 def test_monthly_chart_and_restock():
     df = pd.read_csv(SAMPLES / "toko_sembako.csv")
     state = DatasetState(df, "t")
-    acts = {a.label.split(" ", 1)[1]: a for a in available(df)}
+    acts = {a.label: a for a in available(df)}
     chart = run(acts["Monthly revenue chart"], state)
     assert chart.steps[0].result.chart.startswith(b"\x89PNG") and "**2026-05**" in chart.text
     assert "Telur 1kg" in run(acts["Restock list"], state).text
