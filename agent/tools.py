@@ -321,7 +321,7 @@ def _per_entity(df, agg, column, where, per):
         vals, what = d.groupby(e).size(), "rows"
     elif pd.api.types.is_numeric_dtype(d[col(d, column)]):
         c = _numeric(d, column)
-        vals, what = d.groupby(e)[c].sum(), f"total '{c}'"
+        vals, what = d.groupby(e)[c].sum(min_count=1).dropna(), f"total '{c}'"
     else:
         c = col(d, column)
         vals, what = d.groupby(e)[c].nunique(), f"distinct '{c}'"
@@ -468,6 +468,50 @@ def _dates(df, date_column):
     if dates.isna().all():
         raise ToolError(f"Column '{dc}' does not contain dates.")
     return dc, dates
+
+
+def ratio(df, numerator, denominator, by=None, where=None):
+    """sum(numerator) / sum(denominator) in %: profit margin = profit / revenue. Never the mean of row ratios."""
+    d = _filtered(df, where)
+    n, m = _numeric(d, numerator), _numeric(d, denominator)
+    if not by:
+        if not d[m].sum():
+            raise ToolError(f"The total of '{m}' is 0, so the ratio can't be calculated.")
+        pct = d[n].sum() / d[m].sum() * 100
+        return ToolResult(f"ratio of '{n}' to '{m}' over {len(d):,} rows: {pct:,.2f}% "
+                          f"({d[n].sum():,.2f} / {d[m].sum():,.2f}).")
+    d = _with_virtual(d, by)
+    keys = _cols(d, by)
+    g = d.groupby(keys)[[n, m]].sum()
+    g = g[g[m] != 0]
+    g["pct"] = (g[n] / g[m] * 100).round(2)
+    out = g.sort_values("pct", ascending=False).reset_index()
+    if out.empty:
+        return ToolResult("No rows match.", table=out)
+    top, low = out.iloc[0], out.iloc[-1]
+    name = lambda r: ", ".join(str(r[k]) for k in keys)  # noqa: E731
+    return ToolResult(f"ratio of '{n}' to '{m}' for {len(out)} groups. Highest: {name(top)} = {top.pct:,.2f}%. "
+                      f"Lowest: {name(low)} = {low.pct:,.2f}%.", table=out)
+
+
+def _number(text):
+    """The value in aggregate's own text ('... over 12 rows: 1,234.50.' / 'Count of rows: 7 (...)')."""
+    return float(re.search(r"(?:rows|values): ([\-\d,]+(?:\.\d+)?)", text).group(1).replace(",", ""))
+
+
+def compare(df, sides, agg="sum", column=None, per=None, where=None):
+    """The same number for two sides (values or periods) and the difference: 'Offline vs Online', 'Q1 2025 vs Q1 2026'."""
+    if not isinstance(sides, list) or len(sides) != 2:
+        raise ToolError("sides must be 2 items: [{label, where}, {label, where}].")
+    vals = []
+    for s in sides:
+        r = aggregate(df, agg, column, list(where or []) + list(s.get("where") or []), per)
+        vals.append(_number(r.text))
+    (la, a), (lb, b) = [(str(s.get("label", i + 1)), v) for i, (s, v) in enumerate(zip(sides, vals))]
+    pct = f"{(b / a - 1) * 100:+,.2f}%" if a else "n/a"
+    out = pd.DataFrame({"side": [la, lb], "value": [a, b]})
+    return ToolResult(f"{la}: {a:,.2f}. {lb}: {b:,.2f}. {lb} minus {la}: {b - a:,.2f} ({lb} vs {la}: {pct}).",
+                      table=out)
 
 
 SUMMARY_LABELS = {
@@ -665,7 +709,7 @@ _COLS = {"type": "array", "items": {"type": "string"}}
 _WHERE = {"type": "array", "description": "Optional row filters, ONLY for conditions stated in the question. "
           "For a year or month on a date column use op '==' with value '2025' or '2025-03'.",
           "items": {"type": "object", "properties": {"column": _STR, "op": {"type": "string", "enum": ["==", "!=", ">", ">=", "<", "<=", "contains", "in"]}, "value": _STR}}}
-_AGG = {"type": "string", "enum": list(AGGS)}
+_AGG = {"type": "string", "enum": [a for a in AGGS if a != "nunique"]}
 
 
 def _enum(*v):
@@ -679,6 +723,14 @@ def _schema(name, desc, props=None, required=()):
 
 TOOLS: dict[str, tuple[Callable, dict]] = {
     "profile": (profile, _schema("profile", "Overview of the dataset: columns, types, missing values, duplicates.")),
+    "ratio": (ratio, _schema("ratio", "sum(numerator) / sum(denominator) in %, overall or per group. "
+              "'profit margin' -> numerator='profit', denominator='revenue'; 'margin by category' -> also by=['category'].",
+              {"numerator": _STR, "denominator": _STR, "by": _COLS, "where": _WHERE}, ["numerator", "denominator"])),
+    "compare": (compare, _schema("compare", "One number (agg of column) for 2 sides and their difference and % change. "
+                "'Offline vs Online revenue' -> agg='sum', column='revenue', sides=[{label:'Offline', where:[{column:'channel', op:'==', value:'Offline'}]}, "
+                "{label:'Online', where:[...]}]; 'Q1 2025 vs Q1 2026' -> each side where date >= start and <= end.",
+                {"sides": {"type": "array", "items": {"type": "object", "properties": {"label": _STR, "where": _WHERE}}},
+                 "agg": _AGG, "column": _STR, "per": _STR, "where": _WHERE}, ["sides"])),
     "summary": (summary, _schema("summary", "Business summary in one call: totals, profit margin, average order value, top value of each category, best/latest month, busiest day, order status, data quality. Use for 'summary', 'ringkasan', 'key numbers'.", {"where": _WHERE, "language": _enum("en", "id")})),
     "clean_missing": (clean_missing, _schema("clean_missing", "Handle missing values. Creates a new dataset version.",
                       {"strategy": _enum("drop", "mean", "median", "mode", "value"), "column": _STR, "value": _STR}, ["strategy"])),
@@ -701,13 +753,8 @@ TOOLS: dict[str, tuple[Callable, dict]] = {
                   "E.g. 'total revenue' -> agg='sum', column='revenue'; 'how many orders' -> agg='count'; "
                   "'how many employees left' -> agg='count', where=[{column:'left_company', op:'==', value:'Yes'}]; "
                   "'how many missing values in X' -> agg='count', column='X' (reports filled and missing); "
-                  "'total laba bulan Maret 2026' -> agg='sum', column='laba', where=[{column:'tanggal', op:'==', value:'2026-03'}]. "
-                  "When one order has several rows, use per: 'average order value' -> agg='mean', column='revenue', "
-                  "per='order_id' (totals per order, then their mean); 'median revenue per customer' -> agg='median', "
-                  "column='revenue', per='customer'; 'orders per customer' -> agg='mean', column='order_id', per='customer'.",
-                  {"agg": _AGG, "column": _STR, "where": _WHERE,
-                   "per": {"type": "string", "description": "Optional: total per this column (order ID, customer) first."}},
-                  ["agg"])),
+                  "'total laba bulan Maret 2026' -> agg='sum', column='laba', where=[{column:'tanggal', op:'==', value:'2026-03'}].",
+                  {"agg": _AGG, "column": _STR, "where": _WHERE}, ["agg"])),
     "pivot": (pivot, _schema("pivot", "Pivot table: rows = index, columns = columns, cells = agg of values.",
               {"index": _STR, "columns": _STR, "values": _STR, "agg": _AGG, "where": _WHERE}, ["index", "columns", "values"])),
     "describe": (describe, _schema("describe", "Summary statistics (count, mean, std, min, quartiles, max).", {"columns": _COLS, "where": _WHERE})),
@@ -750,8 +797,13 @@ TOOLS["run_python"] = (_run_python, _schema(
     {"code": _STR}, ["code"]))
 
 
+# The parser's own tools, kept out of the model's tool list: daa-qwen2 was tuned on the list without them, and a
+# longer list made it fail 7 real-data questions it answered before. The model still gets aggregate (no `per`).
+PARSER_ONLY = {"ratio", "compare", "summary"}
+
+
 def tool_schemas() -> list[dict]:
-    return [schema for _, schema in TOOLS.values()]
+    return [schema for name, (_, schema) in TOOLS.items() if name not in PARSER_ONLY]
 
 
 def run_tool(name: str, df: pd.DataFrame, args: dict | None) -> ToolResult:

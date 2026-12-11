@@ -54,6 +54,11 @@ def mentioned_values(question: str, df: pd.DataFrame) -> dict:
     Short values ("M", "XL", "No") only count right after the column's own name ("size M", "ukuran L"):
     on their own they'd match ordinary words.
     """
+    return {c: hits[0] for c, hits in mentioned_value_sets(question, df).items() if len(hits) == 1}
+
+
+def mentioned_value_sets(question: str, df: pd.DataFrame) -> dict:
+    """{column: [values, in the order the question names them]}: 'Offline vs Online', 'Jawa dan Sumatera'."""
     found = {}
     for c in df.columns:
         s = df[c]
@@ -73,8 +78,8 @@ def mentioned_values(question: str, df: pd.DataFrame) -> dict:
             if re.search(rf"(?<!\w){re.escape(v)}(?:s|es)?(?!\w)", question, 0 if generic else re.I):
                 hits.append(v)
         hits = [h for h in hits if not any(h != o and h.lower() in o.lower() for o in hits)]  # "Teh" vs "Teh Botol"
-        if len(hits) == 1:
-            found[c] = hits[0]
+        if hits:
+            found[c] = sorted(hits, key=lambda h: question.lower().find(h.lower()))
     return found
 
 
@@ -130,3 +135,49 @@ def mentioned_range(question: str):
 def date_column(df: pd.DataFrame):
     return next((c for c in df.columns if _date_like(df[c])), None)
 
+
+
+_Y = r"((?:19|20)\d\d)"
+_MONTH_NAMES = "|".join(sorted(MONTHS, key=len, reverse=True))
+SPAN_PATTERNS = [  # (regex, kind); the kind decides how group(1)/group(2) become a date range
+    (rf"\b(?:q|quarter |kuartal |triwulan |kw)([1-4])(?:\s+of)?\s*(?:tahun\s+)?{_Y}\b", "Q"),
+    (rf"\b(?:h|semester |half )([12])(?:\s+of)?\s*(?:tahun\s+)?{_Y}\b", "H"),
+    (rf"\b(first|second|1st|2nd) half(?: of)?\s+{_Y}\b", "H"),
+    (rf"\b(?:paruh|semester) (pertama|kedua)(?: tahun)?\s+{_Y}\b", "H"),
+    (rf"\b({_MONTH_NAMES})\s+{_Y}\b", "M"),
+    (rf"\b{_Y}\b", "Y"),
+]
+_HALF = {"1": 1, "2": 2, "first": 1, "1st": 1, "second": 2, "2nd": 2, "pertama": 1, "kedua": 2}
+
+
+def mentioned_spans(question: str) -> list[dict]:
+    """Periods in the order the question names them: 'Q1 2025', 'second half of 2025', 'Maret 2026', '2024'.
+
+    Each is {"text", "label", "start", "end", "kind"} with ISO dates (both ends included). Overlapping matches
+    are dropped, so 'Q1 2025' is not also the year 2025.
+    """
+    q, spans, taken = question.lower(), [], []
+    for pattern, kind in SPAN_PATTERNS:
+        for m in re.finditer(pattern, q):
+            if any(m.start() < e and s < m.end() for s, e in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            if kind == "Y":
+                y = int(m.group(1))
+                start, end, label = f"{y}-01-01", f"{y}-12-31", str(y)
+            else:
+                y = int(m.group(2))
+                if kind == "Q":
+                    n = int(m.group(1))
+                    first, last, label = 3 * n - 2, 3 * n, f"Q{n} {y}"
+                elif kind == "H":
+                    n = _HALF[m.group(1)]
+                    first, last, label = 6 * n - 5, 6 * n, f"H{n} {y}"
+                else:
+                    first = last = MONTHS[m.group(1)]
+                    label = f"{y}-{first:02d}"
+                end_day = (pd.Timestamp(y, last, 1) + pd.offsets.MonthEnd(0)).day
+                start, end = f"{y}-{first:02d}-01", f"{y}-{last:02d}-{end_day:02d}"
+            spans.append({"text": m.group(0), "label": label, "start": start, "end": end, "kind": kind,
+                          "pos": m.start()})
+    return sorted(spans, key=lambda x: x["pos"])

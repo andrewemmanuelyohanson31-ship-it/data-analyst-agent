@@ -14,8 +14,7 @@ from typing import Callable
 import pandas as pd
 
 from agent.question import (MONTHS, RANGE_WORDS, column_names, date_column, mentioned_conditions, mentioned_period,
-                            mentioned_range,
-                            mentioned_values)
+                            mentioned_range, mentioned_spans, mentioned_value_sets, mentioned_values)
 from agent.fuzzy import normalize
 from agent.roles import columns_by_role
 from agent.tools import run_tool
@@ -32,9 +31,9 @@ memberi memberikan menghasilkan dapat sebesar seluruh semua keseluruhan nilai se
 badan orang during selama we us
 """.split())
 TOP = {"most", "highest", "biggest", "largest", "best", "top", "busiest", "maximum", "max", "tertinggi", "terbesar", "terbanyak",
-       "terlaris", "teratas", "ramai", "teramai"}
+       "terlaris", "teratas", "ramai", "teramai", "terbaik", "strongest"}
 BOTTOM = {"least", "lowest", "fewest", "smallest", "worst", "quietest", "slowest", "minimum", "min", "terendah", "terkecil",
-          "tersedikit", "sepi", "jarang", "tersepi"}
+          "tersedikit", "sepi", "jarang", "tersepi", "terburuk", "terlemah", "weakest"}
 PALING = {"tinggi": "top", "besar": "top", "banyak": "top", "laris": "top", "ramai": "top", "laku": "top",
           "sering": "top", "rendah": "bottom", "kecil": "bottom", "sedikit": "bottom", "sepi": "bottom",
           "jarang": "bottom"}
@@ -64,7 +63,9 @@ COUNT_WORDS = {"jumlah", "banyak", "used", "often", "frequently", "common", "pop
 # Question words -> column role. Which column has that role comes from agent/roles.py (names + values), so the
 # parser works on any export, not just files whose columns happen to be called "revenue" or "produk".
 MEASURES = {
-    "revenue": {"revenue", "pendapatan", "penjualan", "omzet", "omset", "sales", "income", "pemasukan"},
+    "revenue": {"revenue", "pendapatan", "penjualan", "omzet", "omset", "sales", "income", "pemasukan", "spent", "spend",
+                "spends", "spending"},
+    "price": {"price", "prices", "harga"},  # before quantity: the "unit" in "unit price" is not units sold
     "quantity": {"units", "unit", "sold", "sell", "sells", "selling", "terjual", "quantity", "qty", "laku", "laris"},
     "profit": {"profit", "laba", "untung", "keuntungan"},
     "cost": {"cost", "costs", "modal", "hpp"},
@@ -75,6 +76,7 @@ MEASURES = {
 }
 # question words that are verbs/adjectives: show them as a noun in the answer
 DISPLAY = {w: {"en": "units sold", "id": "terjual"} for w in ("laris", "laku", "sold", "sell", "sells", "selling", "unit", "units")}
+DISPLAY.update({w: {"en": "spending", "id": "belanja"} for w in ("spent", "spend", "spends", "spending")})
 GROUPS = {
     "city": {"city", "cities", "kota"},
     "product": {"product", "products", "produk", "item", "items", "barang", "menu"},
@@ -93,7 +95,9 @@ PER_PERIOD = re.compile(r"\bper (years?|tahun|months?|bulan|weeks?|minggu|days?|
 PERIOD_OF = {"year": "year", "years": "year", "tahun": "year", "month": "month", "months": "month", "bulan": "month",
              "week": "week", "weeks": "week", "minggu": "week", "day": "day", "days": "day", "hari": "day"}
 YEAR_GROUP = re.compile(r"\b(which|what) year\b|\btahun (apa|berapa|mana)\b", re.I)
-MONTH_GROUP = re.compile(r"\b(which|what) month\b|\bbulan (apa|mana)\b", re.I)
+MONTH_GROUP = re.compile(r"\b(which|what) month\b|\bbulan (apa|mana)\b|\b(best|worst|top|busiest|strongest|weakest|"
+                         r"highest|lowest|biggest) month\b|\bbulan (terbaik|terburuk|tertinggi|terendah|teramai|terlemah)\b",
+                         re.I)
 DAY_GROUP = re.compile(r"\b(which|what) day\b|\bday of (the )?week\b|\bweekday\b|\bhari (apa|mana)\b", re.I)
 RESTOCK = re.compile(r"restock|re-stock|reorder|run(s|ning)? out|kehabisan|\bhabis\b", re.I)
 STOCK = {"stok", "stock", "sisa", "persediaan"}
@@ -134,6 +138,20 @@ BUY_WORDS = {"ordered", "order", "bought", "buy", "purchased", "purchase", "beli
 SUMMARY = re.compile(r"\b(summary|summari[sz]e|ringkasan|rangkuman|ringkas|rangkum|ikhtisar|key (numbers|metrics|figures)|"
                      r"(business|sales) overview)\b", re.I)
 
+MARGIN = re.compile(r"\b(margin|marjin)\b", re.I)
+MARGIN_WORDS = {"margin", "marjin", "profit", "laba", "keuntungan", "gross", "kotor", "net", "bersih", "percent",
+                "percentage", "persen", "in"}
+TOP_N = re.compile(r"\btop (\d+)\b|\b(\d+) (?:teratas|terbesar|tertinggi)\b", re.I)
+COMBINE = re.compile(r"\b(and|dan|plus|serta|combined|together|gabungan|digabung)\b|&", re.I)
+COMBINE_WORDS = {"and", "dan", "plus", "serta", "combined", "together", "gabungan", "digabung"}
+# two sides of one number: "Offline vs Online", "from Q1 2025 to Q1 2026", "Maret dibanding Februari"
+_COMPARE_WORDS = (r"vs|versus|compared?|comparison|than|difference|selisih|dibanding(?:kan)?|bandingkan|daripada|"
+                  r"changed?|changes|grow|growth|grown|grew|increased?|decreased?|dropped|naik|turun|tumbuh|"
+                  r"pertumbuhan|perubahan|kenaikan|penurunan")
+COMPARE = re.compile(rf"\b({_COMPARE_WORDS})\b", re.I)
+COMPARE_STRIP = re.compile(rf"\b({_COMPARE_WORDS}|more|less|lebih|kurang|percent(?:age)?|persen|from|to|and|between|"
+                           r"dari|ke|sampai|hingga|dan|antara|with|dengan|much|banyak|by|what|how|berapa)\b|[%.?]", re.I)
+
 
 def _words(q: str) -> list[str]:
     out = []
@@ -148,7 +166,8 @@ def indonesian(q: str) -> bool:
     w = set(_words(q))
     return bool(w & {"apa", "mana", "berapa", "yang", "paling", "dari", "bulan", "hari", "saja", "grafik", "buat",
                      "buatkan", "tampilkan", "bulanan", "mingguan", "harian", "tahunan", "rata-rata", "untuk",
-                     "dengan", "ukuran", "orang", "jumlah", "persen"}) and \
+                     "dengan", "ukuran", "orang", "jumlah", "persen", "bandingkan", "dibanding", "dibandingkan",
+                     "selisih", "pendapatan", "laba", "penjualan", "pertumbuhan", "kenaikan", "penurunan"}) and \
         not (w & {"what", "which", "how"})
 
 
@@ -198,6 +217,22 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         return _missing_plan(question, df, idn, values, conds) if COUNT_ASK.search(question) else None
     period = mentioned_period(question)
     dc = col_of.get("date") or date_column(df)
+    qh = [x for x in mentioned_spans(question) if x["kind"] in ("Q", "H")]  # "Q1 2026", "second half of 2025"
+    if qh:
+        if len(qh) > 1 or dc is None:
+            return None  # two quarters = a comparison (see _compare)
+        conds = conds + [{"column": dc, "op": ">=", "value": qh[0]["start"]},
+                         {"column": dc, "op": "<=", "value": qh[0]["end"]}]
+        used |= set(_words(qh[0]["text"])) | {"quarter", "kuartal", "triwulan", "half", "semester", "paruh", "of"}
+        period = None
+    multi = {c: hs for c, hs in mentioned_value_sets(question, df).items() if len(hs) > 1}
+    if multi:  # "Jawa dan Sumatera": both, added together
+        if len(multi) > 1 or not COMBINE.search(question):
+            return None
+        mc, hs = next(iter(multi.items()))
+        conds = conds + [{"column": mc, "op": "in", "value": hs}]
+        used |= {w + suf for h in hs for w in _words(h) for suf in ("", "s", "es")} | COMBINE_WORDS
+        used |= {w for n in column_names(mc) for w in n.split()} & ws
     if period:
         if dc is None and col_of.get("year") and re.fullmatch(r"\d{4}", period):
             conds = conds + [{"column": col_of["year"], "op": "==", "value": period}]  # a yearly table: YEAR == 2005
@@ -225,7 +260,10 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             used |= {"paling", words[i + 1]}
 
     measure, measure_word = None, None
+    prices = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and set(column_names(c)) & MEASURES["price"]]
     for role, vocab in MEASURES.items():
+        if role == "price" and len(prices) > 1:
+            continue  # harga_modal or harga_jual? the name match below refuses a tie
         if ws_meas & vocab and col_of.get(role):
             measure = col_of[role]
             word = sorted(ws_meas & vocab)[0]  # say it the way the question did: "profit", not the column "laba"
@@ -233,7 +271,7 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             used |= (ws_meas & vocab) | _name_words(measure)
             break
     if measure is None:  # a numeric column named outright or by an alias: "training hours", "berat badan"
-        q = " ".join(_words(rest))
+        q = " ".join(_words(rest)).replace("-", " ")  # "inflation-adjusted" names INFLATION ADJUSTED
         matches = []  # (length of the matching name, column, name): longest, most specific match wins
         for c in df.columns:
             if not pd.api.types.is_numeric_dtype(df[c]):
@@ -251,6 +289,9 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             if len(top) > 1:
                 return None  # "harga" fits both harga_modal and harga_jual: let the model ask or decide
             _, _, _, measure, measure_word = top[0]
+            said = [w for w in str(measure).lower().replace("_", " ").split() if w in q.split() and w not in NAME_STOP]
+            if len(" ".join(said)) > len(measure_word):  # "inflation adjusted box office", not just "inflation"
+                measure_word = " ".join(said)
             used |= _name_words(measure) | set(measure_word.split())
     for w in words:  # "oldest" = highest age, "lightest" = lowest weight
         if w in SUPERLATIVES:
@@ -262,10 +303,19 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
                 measure_word = concept
                 if measure is None:
                     return None
+    margin = bool(MARGIN.search(question))
+    if margin:
+        if not (col_of.get("profit") and col_of.get("revenue")):
+            return None
+        used |= MARGIN_WORDS
+    top_n = TOP_N.search(question) if PERCENT.search(question) else None
+    if top_n:  # "share of revenue from the top 10 customers"
+        used |= {"top", "teratas", "terbesar", "tertinggi", "comes", "come", "coming", "berasal", "from", "dari"}
     # "average" inside the column's own name (AVERAGE TICKET PRICE) isn't a request to average
     avg = bool((ws_meas - (_name_words(measure) if measure is not None else set())) & AVG)
     # a column that already IS an average (AVERAGE TICKET PRICE) must never be summed: 27 averages added up is noise
-    avg_col = measure is not None and bool(_name_words(measure) & AVG)
+    avg_col = measure is not None and (bool(_name_words(measure) & AVG)  # never sum a unit price, unless it IS the revenue
+                                       or (measure == col_of.get("price") and measure != col_of.get("revenue")))
     used |= ws & AVG
     # "how many orders had a discount" counts rows that have it, it isn't the sum of the discount column;
     # "how many units were sold" is fine: a quantity is already a count
@@ -325,6 +375,13 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
             return None
         if found:
             _, group, group_word = found[0]
+    if group is not None and group == col_of.get("customer") and direction is None and measure is not None \
+            and (values or conds) and not PER_ENTITY.search(question):
+        group = None  # "revenue from Corporate customers": the customers only describe the filter
+    if multi and group == next(iter(multi)):
+        group = None  # "region Jawa dan Sumatera": the group word only names the filter column
+    if group == "month" and measure is None and not ws & (COUNT_NOUNS | COUNT_WORDS) and col_of.get("revenue"):
+        measure, measure_word = col_of["revenue"], "pendapatan" if idn else "revenue"  # "best month" = by revenue
     if measure is not None and group is not None and measure_word in _name_words(group) \
             and not (ws_meas & MEASURES_ALL) - _name_words(group) and words.count(measure_word) < 2:
         measure, measure_word = None, None  # "sales" in "Sales Rep" names the group, it isn't the revenue
@@ -369,6 +426,7 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
     per = PER_PERIOD.search(question)  # "average revenue per month", "rata-rata laba per tahun"
     if per:
         used |= {"per", per.group(1).lower(), "number"}
+    used |= {w for w in ws if "-" in w and set(w.split("-")) <= used}  # "inflation-adjusted": both halves known
     if [w for w in ws - used if not w.isdigit()]:
         return None  # a word we don't understand may change the meaning: let the model handle it
     if [w for w in ws - used if re.fullmatch(r"(19|20)\d\d", w)]:
@@ -379,6 +437,20 @@ def plan(question: str, df: pd.DataFrame) -> Plan | None:
         filters.append({"column": dc, "op": "==", "value": period})
     where = filters or None
 
+    if margin:
+        return _margin_plan(col_of, group, group_word, direction, where, filters, idn)
+    if top_n and group is not None:
+        n = int(top_n.group(1) or top_n.group(2))
+        args = {"by": [group], "agg": "sum" if measure is not None else "count", "column": measure, "where": where}
+
+        def render_top(r):
+            t = r.table
+            pct, names = t.head(n).share_pct.sum(), ", ".join(map(str, t.head(min(n, 3)).iloc[:, 0]))
+            what = measure_word or ("baris" if idn else "rows")
+            w = _where_text(filters, idn)
+            return (f"{n} {group_word} teratas menyumbang **{pct:.2f}%** dari total {what}{w} (teratas: {names})." if idn
+                    else f"The top {n} {str(group_word).rstrip('s')}s bring **{pct:.2f}%** of all {what}{w} (top: {names}).")
+        return Plan("group_aggregate", args, render_top)
     if entity is not None:
         if group is not None or PERCENT.search(question):
             return None  # "average order value by city": two steps plus a breakdown, let the model try
@@ -488,7 +560,14 @@ def _distinct_answer(r, noun, idn, filters):
 def _where_text(filters, idn):
     if not filters:
         return ""
-    parts = [str(f["value"]) if f["op"] == "==" else f"{f['column']} {f['op']} {f['value']}" for f in filters]
+    filters = list(filters)
+    for i in range(len(filters) - 1):  # date >= start, date <= end -> "2025-07-01 – 2025-12-31"
+        a, b = filters[i], filters[i + 1]
+        if a and b and a["column"] == b["column"] and (a["op"], b["op"]) == (">=", "<="):
+            filters[i], filters[i + 1] = {"column": a["column"], "op": "==", "value": f"{a['value']} – {b['value']}"}, None
+    filters = [f for f in filters if f]
+    parts = [str(f["value"]) if f["op"] == "==" else " + ".join(map(str, f["value"])) if f["op"] == "in"
+             else f"{f['column']} {f['op']} {f['value']}" for f in filters]
     return (" untuk " if idn else " for ") + ", ".join(parts)
 
 
@@ -575,6 +654,95 @@ def _summary_plan(question, df):
     w = _where_text(where, idn)
     head = (f"Ringkasan{w}:" if idn else f"Summary{w}:")
     return Plan("summary", {"where": where or None, "language": "id" if idn else "en"}, lambda r: f"{head}\n{r.text}")
+
+
+def _margin_plan(col_of, group, group_word, direction, where, filters, idn):
+    """Profit margin = total profit / total revenue (never the average of each row's margin)."""
+    args = {"numerator": col_of["profit"], "denominator": col_of["revenue"], "where": where}
+    w = _where_text(filters, idn)
+    if group is None:
+        def overall(r):
+            m = re.search(r": ([\-\d,.]+)% \(([\-\d,.]+) / ([\-\d,.]+)\)", r.text)
+            return (f"Margin laba{w}: **{m.group(1)}%** (laba {m.group(2)} / pendapatan {m.group(3)})." if idn else
+                    f"Profit margin{w}: **{m.group(1)}%** (profit {m.group(2)} / revenue {m.group(3)}).")
+        return Plan("ratio", args, overall)
+    if direction is None:
+        return None
+
+    def by_group(r):
+        t = r.table
+        if t is None or t.empty:
+            return "Tidak ada data yang cocok." if idn else "No rows match."
+        row, other = (t.iloc[0], t.iloc[-1]) if direction == "top" else (t.iloc[-1], t.iloc[0])
+        key = t.columns[0]
+        if idn:
+            return (f"{str(group_word).capitalize()} dengan margin laba {'tertinggi' if direction == 'top' else 'terendah'}"
+                    f"{w}: **{row[key]}** = {row.pct:.2f}%. {'Terendah' if direction == 'top' else 'Tertinggi'}: "
+                    f"{other[key]} = {other.pct:.2f}%.")
+        return (f"The {group_word} with the {'highest' if direction == 'top' else 'lowest'} profit margin{w} is "
+                f"**{row[key]}**: {row.pct:.2f}%. {'Lowest' if direction == 'top' else 'Highest'}: {other[key]} = "
+                f"{other.pct:.2f}%.")
+    return Plan("ratio", {**args, "by": [group]}, by_group)
+
+
+def _compare(question, df):
+    """'How much more revenue did Offline make than Online?', 'growth from Q1 2025 to Q1 2026': find the two
+    sides, let plan() read the rest ('revenue'), then compute that number for each side."""
+    if not COMPARE.search(question):
+        return None
+    spans = mentioned_spans(question)
+    pairs = {c: hs for c, hs in mentioned_value_sets(question, df).items() if len(hs) == 2}
+    base, idn = question, indonesian(question)
+    if len(spans) == 2 and not pairs:
+        dc = columns_by_role(df).get("date") or date_column(df)
+        if dc is None or spans[0]["label"] == spans[1]["label"]:
+            return None
+        spans = sorted(spans, key=lambda x: x["start"])  # growth always reads earlier -> later
+        sides = [{"label": x["label"], "where": [{"column": dc, "op": ">=", "value": x["start"]},
+                                                 {"column": dc, "op": "<=", "value": x["end"]}]} for x in spans]
+        dates = pd.to_datetime(df[dc], errors="coerce")
+        lo, hi = dates.min(), dates.max()
+        first, last = lo.to_period("M"), hi.to_period("M")  # by month: data starting on the 10th still covers Q1
+        partial = [x["label"] for x in spans
+                   if pd.Period(x["start"], "M") < first or pd.Period(x["end"], "M") > last]
+        for x in spans:
+            base = re.sub(re.escape(x["text"]), " ", base, flags=re.I)
+        periods = True
+    elif len(pairs) == 1 and len(spans) <= 1:
+        c, hs = next(iter(pairs.items()))
+        sides = [{"label": h, "where": [{"column": c, "op": "==", "value": h}]} for h in hs]
+        for h in hs:
+            base = re.sub(rf"(?<!\w){re.escape(h)}(?:s|es)?(?!\w)", " ", base, flags=re.I)
+        for n in column_names(c):
+            base = re.sub(rf"\b{re.escape(n)}\b", " ", base, flags=re.I)
+        periods, partial = False, []
+    else:
+        return None
+    base = re.sub(r"\s+", " ", COMPARE_STRIP.sub(" ", base)).strip() or "total"
+    p = plan(base, df)
+    if p is None or p.tool != "aggregate" or p.args.get("agg") == "count" and p.args.get("column"):
+        return None  # only a plain number can be compared this way
+    args = {"sides": sides, **{k: v for k, v in p.args.items() if k in ("agg", "column", "per", "where") and v}}
+    try:
+        result = run_tool("compare", df, args)
+    except Exception:  # noqa: BLE001
+        return None
+    (la, a), (lb, b) = result.table.itertuples(index=False, name=None)
+    what = str(args.get("column") or ("baris" if idn else "rows"))
+    if periods:  # change from the first period to the second
+        pct = f"{(b / a - 1) * 100:+.2f}%" if a else "n/a"
+        text = (f"{what}: {la} = {_fmt(a)} → {lb} = {_fmt(b)}. Perubahan: **{pct}** ({b - a:+,.2f})." if idn else
+                f"{what}: {la} = {_fmt(a)} → {lb} = {_fmt(b)}. Change: **{pct}** ({b - a:+,.2f}).")
+    else:  # the first side against the second
+        pct = f"{(a / b - 1) * 100:+.2f}%" if b else "n/a"
+        text = (f"{what}: {la} = {_fmt(a)} vs {lb} = {_fmt(b)}. Selisih: **{_fmt(a - b)}** ({la} {pct} dari {lb})."
+                if idn else f"{what}: {la} = {_fmt(a)} vs {lb} = {_fmt(b)}. Difference: **{_fmt(a - b)}** "
+                f"({la} is {pct} vs {lb}).")
+    if partial:  # 2026 with only Jan-Jun in the data is not a fair year to compare
+        text += (f" ⚠️ Data hanya mencakup {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, jadi {', '.join(partial)} belum lengkap."
+                 if idn else f" ⚠️ The data only covers {lo:%Y-%m-%d} – {hi:%Y-%m-%d}, so {', '.join(partial)} is "
+                 f"incomplete.")
+    return text, "compare", args, result
 
 
 def _duplicates_plan(idn):
@@ -682,6 +850,7 @@ def _scalar_answer(r, agg, measure_word, idn, filters, noun):
     rows = re.search(r"over ([\d,]+) rows", r.text).group(1)
     label = ({"sum": "Total", "mean": "Rata-rata", "max": "Tertinggi", "min": "Terendah"} if idn else
              {"sum": "Total", "mean": "Average", "max": "Highest", "min": "Lowest"})[agg]
+    measure_word = re.sub(rf"^{label.lower()} ", "", str(measure_word))  # not "Total total box office"
     return f"{label} {measure_word}{w}: **{value}** ({rows} {'baris' if idn else 'rows'})."
 
 
@@ -737,6 +906,8 @@ def _vocabulary(df: pd.DataFrame) -> tuple[set, set]:
 
 def answer(question: str, df: pd.DataFrame):
     """(text, tool, args, ToolResult) or None. Tool errors also return None so the model can try instead."""
+    if (c := _compare(question, df)) is not None:
+        return c
     p, notes = plan(question, df), []
     if p is None and not VETO.search(question):  # second chance (never for a deliberate refusal like "median")
         rewritten, notes = normalize(question, *_vocabulary(df))

@@ -288,3 +288,37 @@ def test_summary_has_the_key_numbers_and_respects_filters():
     assert "**Top City**: Bandung = 105 (74.5%)" in text and "**Best month**: 2025-03 = 100" in text
     jkt = answer("Ringkasan untuk Jakarta", d)[0]
     assert jkt.startswith("Ringkasan untuk Jakarta") and "**Total pendapatan**: 36" in jkt
+
+
+def _sales_lines():
+    import pandas as pd
+    return pd.DataFrame({"Date": ["2025-01-10", "2025-02-10", "2025-07-10", "2026-01-10", "2026-02-10", "2026-03-10"],
+                         "Channel": ["Online", "Offline", "Online", "Offline", "Online", "Offline"],
+                         "Region": ["Jawa", "Bali", "Sumatera", "Jawa", "Jawa", "Bali"],
+                         "Category": ["ATK", "Pantry", "ATK", "Pantry", "ATK", "Pantry"],
+                         "Customer Name": ["a", "b", "c", "a", "d", "e"],
+                         "Revenue": [100.0, 200.0, 300.0, 400.0, 500.0, 600.0],
+                         "Profit": [10.0, 50.0, 30.0, 100.0, 50.0, 150.0]})
+
+
+def test_margin_overall_and_by_group():
+    from eval.run_eval import is_correct
+    d = _sales_lines()
+    assert is_correct(answer("What is our profit margin?", d)[0], 390 / 2100 * 100)  # totals, not mean of rows
+    text, tool, args, _ = answer("Which category has the highest profit margin?", d)
+    assert tool == "ratio" and "**Pantry**: 25.00%" in text  # 300 / 1200
+
+
+def test_comparisons_quarters_and_combined():
+    from eval.run_eval import is_correct
+    d = _sales_lines()
+    assert is_correct(answer("How much more revenue did Offline make than Online?", d)[0], 300.0)  # 1200 - 900
+    q1 = answer("By what percent did revenue change from Q1 2025 to Q1 2026?", d)[0]
+    assert "+400.00%" in q1 and "incomplete" not in q1  # 300 -> 1500
+    assert "+400.00%" in answer("Revenue Q1 2026 vs Q1 2025", d)[0]  # always earlier -> later
+    assert "incomplete" in answer("Revenue growth from 2025 to 2026", d)[0]  # 2026 has only Jan-Mar here
+    assert is_correct(answer("What was the total revenue in the second half of 2025?", d)[0], 300.0)
+    assert is_correct(answer("Berapa total pendapatan dari Jawa dan Sumatera?", d)[0], 1300.0)
+    assert "**2026-03**" in answer("What was the best month for the Pantry category?", d)[0]  # 200, 400, 600
+    share = answer("What share of revenue comes from the top 2 customers?", d)[0]
+    assert "52.38%" in share  # a 500 + e 600 of 2100
