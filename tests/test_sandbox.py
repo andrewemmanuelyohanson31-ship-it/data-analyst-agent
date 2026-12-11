@@ -33,3 +33,19 @@ def test_missing_result_and_runtime_error():
         run_python(DF, "x = 1")
     with pytest.raises(ToolError, match="Code failed"):
         run_python(DF, "result = df['nope']")
+
+
+@pytest.mark.parametrize("code", [
+    'result = pd.io.common.os.system("echo hi")',            # os reached through pandas internals
+    'result = pd.io.common.os.remove("x")',
+    'result = df.to_string("written.txt")',                   # file writes through a method not on the list
+    "result = np.ctypeslib.ctypes.string_at(0)",                # native memory access through numpy
+])
+def test_runtime_guard_stops_escapes(code):
+    """A crafted file can talk the model into code like this; the guard inside the runner must stop it."""
+    with pytest.raises(ToolError, match="not allowed"):
+        run_python(DF, code)
+
+
+def test_runtime_guard_keeps_normal_pandas_working():
+    assert run_python(DF, "result = df.describe()").table is not None  # lazy imports read files: still fine

@@ -5,8 +5,9 @@
 An AI agent that does the everyday work of a data analyst on your CSV/Excel files — cleaning, summarising,
 grouping, finding outliers, trends, forecasts and charts — answering questions in **English or Indonesian**.
 
-It runs **100% offline on a normal laptop** (tested target: GTX 1650 4 GB / 16 GB RAM, and MacBook) using a
-small local model through [Ollama](https://ollama.com). No API key, no data leaves your machine.
+It runs **100% offline on a normal laptop** (tested on a GTX 1650 4 GB / 16 GB RAM; macOS is supported but has
+had less testing) using a small local model through [Ollama](https://ollama.com). No API key, no data leaves
+your machine.
 
 > *“Which city had the highest revenue in 2025?”* → **Jakarta, Rp 811.6 million (38.2% of total)** + table + bar chart + the steps it took.
 
@@ -227,6 +228,9 @@ in Ollama, the app uses it automatically; otherwise it uses `qwen2.5:3b`. The mo
 2. Run `train/finetune_colab.ipynb` on a free Colab T4 (Unsloth). It produces a `.gguf` file.
 3. `python train/install_model.py path\to\model.gguf --name daa-qwen2`
 
+Built with Qwen: `daa-qwen2` is a fine-tune of qwen2.5:3b, so it has the same licence as qwen2.5:3b (see
+[License](#license-and-models)).
+
 The tools added after training (`ratio`, `compare`, `summary`, `per`) are parser-only and never shown to the model.
 When they were, the tuned model, which had learned the old tool list, failed 7 real-data questions it had
 answered before.
@@ -355,3 +359,25 @@ docs/superpowers/   design and implementation plan
 - The code sandbox protects against model mistakes, not a hostile user — it's built for local, single-user use.
 - Very large files (> ~1M rows) will be slow; the model only ever sees the schema and ≤ 20 result rows.
 - A 3B model sometimes picks the wrong tool on ambiguous questions; the Steps panel shows exactly what it did.
+- Answers can be wrong. Check important numbers (money, stock, payroll) before you act on them.
+
+## Privacy
+
+- The app only accepts connections from your own computer (`localhost`); others on your Wi-Fi can't open it.
+- Files stay in memory on your computer while the app runs. Nothing is uploaded, stored or logged elsewhere.
+- The only network calls go to Ollama on your own computer. Streamlit's usage statistics are turned off.
+
+## License and models
+
+The code is under the [MIT License](LICENSE): free to use, change and share, with no warranty.
+
+The language model is separate and has its own licence, which you accept when you download it with Ollama:
+
+- **qwen2.5:3b** (the default) is under the *Qwen Research License*: **non-commercial use only** (research or
+  evaluation). For business use, ask Alibaba Cloud for a licence or use a model whose licence allows it, and
+  type its name in the sidebar's model box. Check the licence with `ollama show <model> --license`.
+- **daa-qwen2**, the optional fine-tune, is built with Qwen and has the same licence as qwen2.5:3b.
+- **all-minilm** (optional, for synonyms) is under Apache 2.0.
+
+Qwen is a trademark of Alibaba Cloud and Ollama of Ollama Inc.; this project isn't affiliated with either.
+Inter (in `static/`) is under the SIL Open Font License, see `static/OFL-Inter.txt`.

@@ -24,12 +24,29 @@ BLOCKED_ATTRS = {"to_csv", "to_excel", "to_json", "to_pickle", "to_parquet", "to
                  "read_csv", "read_excel", "read_json", "read_pickle", "read_parquet", "read_sql", "read_html",
                  "read_table", "read_fwf", "read_clipboard", "to_clipboard", "save", "load", "fromfile", "tofile"}
 
+# The AST check can't see everything (os is reachable through pandas internals, e.g. pd.io.common.os), so the
+# runner also installs an audit hook: a crafted file could talk the model into such code. Audit hooks can't be
+# removed once added. Reading files stays allowed (lazy imports need it); writing, processes, network and native
+# libraries are refused.
 RUNNER = """
-import pickle, sys
+import os, pickle, sys
 import pandas as pd, numpy as np, math
 src, dst = sys.argv[1], sys.argv[2]
 with open(src, "rb") as f:
     df, code = pickle.load(f)
+BLOCKED = ("os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.kill", "os.startfile",
+           "os.remove", "os.unlink", "os.rename", "os.replace", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate",
+           "os.symlink", "os.link", "os.putenv", "os.unsetenv", "subprocess.", "socket.", "ctypes.", "shutil.",
+           "winreg.", "urllib.", "http.", "ftplib.", "smtplib.", "webbrowser.", "_winapi.", "msvcrt.")
+WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+def guard(event, args):
+    if event.startswith(BLOCKED):
+        raise PermissionError(f"{event} is not allowed in analysis code")
+    if event == "open" and str(args[0]) != dst:
+        mode, flags = args[1], args[2]
+        if (mode and any(c in mode for c in "wax+")) or (not mode and isinstance(flags, int) and flags & WRITE):
+            raise PermissionError("writing files is not allowed in analysis code")
+sys.addaudithook(guard)
 scope = {"df": df, "pd": pd, "np": np, "math": math}
 exec(code, scope)
 if "result" not in scope:

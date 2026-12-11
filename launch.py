@@ -92,7 +92,8 @@ def start_app() -> int:
     out = open(LOGS / "app.log", "a", encoding="utf-8")  # noqa: SIM115 - handed to the child process
     subprocess.Popen(
         [sys.executable, "-m", "streamlit", "run", str(ROOT / "app.py"), "--server.headless", "true",
-         "--server.port", str(port), "--browser.gatherUsageStats", "false"],
+         "--server.port", str(port), "--server.address", "localhost",
+         "--browser.gatherUsageStats", "false"],
         cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
         start_new_session=not IS_WIN)
     if not wait_for(f"http://localhost:{port}/_stcore/health", 60):

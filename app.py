@@ -1,5 +1,6 @@
 """Streamlit UI. Run: streamlit run app.py   (design notes: docs/design.md)"""
 import base64
+import html
 import os
 import threading
 from pathlib import Path
@@ -168,7 +169,8 @@ with st.sidebar:
     label("Model")
     model_name = st.text_input("Ollama model", value=os.getenv("OLLAMA_MODEL") or default_model(),
                                label_visibility="collapsed")
-    st.caption("Runs on this computer. Frequent questions and quick actions don't need the model.")
+    st.caption("Runs on this computer. Frequent questions and quick actions don't need the model. "
+               "Answers can be wrong: check important numbers before you rely on them.")
     if os.getenv("DAA_LAUNCHER"):  # started from the desktop launcher: there's no terminal to stop it from
         if st.button("Quit app", icon=":material/power_settings_new:", use_container_width=True):
             st.success("The app has stopped. You can close this window.")
@@ -196,7 +198,7 @@ if "state" not in ss:
 
 # ---------- chat ----------
 state = ss.state
-st.markdown(f'<div class="daa-head"><h3>{Path(state.name).name}</h3><span>{len(state.current):,} rows · '
+st.markdown(f'<div class="daa-head"><h3>{html.escape(Path(state.name).name)}</h3><span>{len(state.current):,} rows · '
             f'{state.current.shape[1]} columns</span></div>', unsafe_allow_html=True)
 with st.expander("Preview data", expanded=not ss.turns):
     table(state.current.head(100))

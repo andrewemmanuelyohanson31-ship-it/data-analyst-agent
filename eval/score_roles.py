@@ -1,6 +1,6 @@
 """Score column-role detection against eval/column_roles.json.
 
-Run: python eval/score_roles.py [--real-dir D:/dataset] [--names-only]
+Run: python eval/score_roles.py [--real-dir path/to/datasets] [--names-only]
 Each file is loaded exactly as the app loads it, then every column's detected role is compared with the key.
 A column that doesn't come out of loading (e.g. the header row wasn't found) counts as wrong.
 """

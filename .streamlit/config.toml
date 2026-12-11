@@ -1,5 +1,7 @@
 # Black-and-white theme (docs/design.md). Inter is bundled in static/ so the app stays offline.
 [server]
+# only this computer can open the app; Streamlit's default lets anyone on the same Wi-Fi in
+address = "localhost"
 enableStaticServing = true
 
 [browser]

@@ -137,7 +137,7 @@
       "answer": "There are 6 outliers in the 'quantity' column using the IQR method. The outlier values are: 250, 250, 250, 250, 250, and 250. The normal range for the 'quantity' column is -1.00 to 7.00.",
       "ok": true,
       "steps": 1,
-      "seconds": 29.1,
+      "seconds": 28.0,
       "core": false,
       "heldout": false
     },
@@ -147,7 +147,7 @@
       "answer": "The strongest correlation is between 'quantity' and 'revenue' with a correlation coefficient of 0.728.",
       "ok": true,
       "steps": 1,
-      "seconds": 2.4,
+      "seconds": 2.6,
       "core": false,
       "heldout": false
     },
@@ -187,7 +187,7 @@
       "answer": "The median unit price for Electronics products is 353,700.00.",
       "ok": true,
       "steps": 1,
-      "seconds": 2.5,
+      "seconds": 2.4,
       "core": false,
       "heldout": false
     },
@@ -207,7 +207,7 @@
       "answer": "There were 1,484 orders that had a discount.",
       "ok": true,
       "steps": 1,
-      "seconds": 2.4,
+      "seconds": 2.3,
       "core": false,
       "heldout": false
     },
@@ -247,7 +247,7 @@
       "answer": "The largest quantity in a single order is 250.00.",
       "ok": true,
       "steps": 1,
-      "seconds": 14.3,
+      "seconds": 14.2,
       "core": false,
       "heldout": false
     },
@@ -277,7 +277,7 @@
       "answer": "57 employees left the company.",
       "ok": true,
       "steps": 1,
-      "seconds": 21.7,
+      "seconds": 21.4,
       "core": true,
       "heldout": false
     },
@@ -327,7 +327,7 @@
       "answer": "There are 71 employees working remotely (city is Remote).",
       "ok": true,
       "steps": 1,
-      "seconds": 20.5,
+      "seconds": 20.2,
       "core": false,
       "heldout": false
     },
@@ -347,7 +347,7 @@
       "answer": "The median years of experience for employees in the Engineering department is 4.2 years.",
       "ok": true,
       "steps": 1,
-      "seconds": 2.3,
+      "seconds": 2.2,
       "core": false,
       "heldout": false
     },
@@ -397,7 +397,7 @@
       "answer": "There are 24 employees with more than 10 years of experience.",
       "ok": true,
       "steps": 1,
-      "seconds": 8.4,
+      "seconds": 8.3,
       "core": false,
       "heldout": false
     },
@@ -667,7 +667,7 @@
       "answer": "The product with the highest revenue is **Beras 5kg**: 89,400,000 (22.92%). Lowest: Sarden Kaleng = 888,000.",
       "ok": true,
       "steps": 1,
-      "seconds": 0.5,
+      "seconds": 0.3,
       "core": true,
       "heldout": true
     },
@@ -677,7 +677,7 @@
       "answer": "Produk dengan terjual tertinggi untuk 2026-06: **Mie Instan Goreng** = 1,386 (21.65%). Terendah: Sarden Kaleng = 12.",
       "ok": true,
       "steps": 1,
-      "seconds": 0.4,
+      "seconds": 0.3,
       "core": true,
       "heldout": true
     },
@@ -687,7 +687,7 @@
       "answer": "Produk yang perlu segera di-restock: Telur 1kg (0 hari), Minyak Goreng 2L (1.1 hari), Sabun Mandi (4.3 hari), Kopi Sachet (5.1 hari), Kecap Manis (5.7 hari), Garam 250g (6.3 hari), Beras 5kg (6.6 hari).",
       "ok": true,
       "steps": 1,
-      "seconds": 0.6,
+      "seconds": 0.3,
       "core": true,
       "heldout": true
     },
@@ -697,7 +697,7 @@
       "answer": "Hari paling ramai: **Saturday (Sabtu)**, rata-rata 2,695,461.54 per hari (+25.2% dari rata-rata).",
       "ok": true,
       "steps": 1,
-      "seconds": 0.4,
+      "seconds": 0.3,
       "core": true,
       "heldout": true
     },
@@ -717,7 +717,7 @@
       "answer": "Total quantity for Semarang: **1,428.00** (309 rows).",
       "ok": true,
       "steps": 1,
-      "seconds": 0.3,
+      "seconds": 0.2,
       "core": true,
       "heldout": false
     },
@@ -917,7 +917,7 @@
       "answer": "Produk dengan terjual tertinggi: **Kaos Kaki 3 Pasang** = 202 (19.9%). Terendah: Topi Baseball = 142.",
       "ok": true,
       "steps": 1,
-      "seconds": 0.8,
+      "seconds": 0.6,
       "core": true,
       "heldout": false
     },
@@ -927,7 +927,7 @@
       "answer": "The city with the highest revenue is **Kota Surabaya**: 16,743,250 (18.36%). Lowest: Kota Jakarta Selatan = 12,235,500.",
       "ok": true,
       "steps": 1,
-      "seconds": 0.8,
+      "seconds": 0.6,
       "core": true,
       "heldout": false
     },
