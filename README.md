@@ -11,7 +11,7 @@ small local model through [Ollama](https://ollama.com). No API key, no data leav
 ## Why it works on a small model
 
 Small models (3B parameters) are bad at writing long pandas code, but good at **choosing a tool and filling
-in its arguments**. So the agent gets 18 tested analysis tools and only writes its own code as a last resort:
+in its arguments**. So the agent gets 20 tested analysis tools and only writes its own code as a last resort:
 
 ```
 question ─► model picks a tool + arguments ─► tested pandas code runs ─► result back to model ─► answer
@@ -19,11 +19,23 @@ question ─► model picks a tool + arguments ─► tested pandas code runs �
                      └──── error message (self-correct) ◄┘     (max 6 steps)
 ```
 
-**Frequent questions skip the model.** Totals, counts, averages, "which X has the most/least Y", "which month /
-which day", restock and "how much stock is left" are answered by a deterministic question parser
-(`agent/router.py`): it matches the question against the data's own column names and values plus English and
-Indonesian synonyms (*paling laris*, *pendapatan*, *bulan Maret 2026*…), runs the tested tool and writes the
-answer from a template. Answered in ~0.01 s (the first question on a new file also spends 0.2–0.6 s working
+**Frequent questions skip the model.** These are answered by a deterministic question parser (`agent/router.py`):
+- **Totals and rankings:** totals, counts, averages, "which X has the most/least Y", "which month / which day".
+- **Averages per period:** "average revenue per month", over year ranges ("from 2015 to 2019").
+- **Per order and per customer:** average or median order value, revenue per customer, orders per customer,
+  customers who ordered only once. "How many orders / customers" counts each one once, not each order line.
+- **Margins:** profit margin overall or by group, always total profit ÷ total revenue.
+- **Comparisons:** "how much more did Offline make than Online", "change from Q1 2025 to Q1 2026", "H1 vs H1",
+  with a ⚠️ when a period isn't fully in the data.
+- **Filters:** quarters and halves ("second half of 2025"), "A and B" together ("Jawa dan Sumatera"),
+  top-N share ("share of revenue from the top 10 customers").
+- **Shop questions:** restock, "how much stock is left".
+- **A one-shot business summary** (see below).
+
+It matches the question against the data's own column names and values plus English and Indonesian synonyms
+(*paling laris*, *pendapatan*, *bulan Maret 2026*…), runs the tested tool and writes the answer from a template.
+Typos and chat abbreviations get a second chance (*"pendaptan"*, *"brp"*, *"yg"*). When a word is reinterpreted,
+the answer says so: *(Read "pendaptan" as "pendapatan".)*. Answered in ~0.01 s (the first question on a new file also spends 0.2–0.6 s working
 out its columns), nothing for the model to misread. It is strict on purpose: if
 **any** word in the question is not understood (*"…employees who **left** the company"*), it hands the question
 to the model unchanged. Steps panel: *"answered by the question parser"*.
@@ -65,12 +77,30 @@ appear when the data supports them (no stock column, no *Restock list*):
 |---|---|
 | 📋 Overview | `profile` |
 | 🧹 Clean data | `drop_duplicates`, fill numbers with the median, text with the most common value (Undo works; nothing changes → *"Nothing to clean"*) |
+| 📝 Summary | `summary`: the key business numbers in one answer (below) |
 | 💰 Total *revenue* | `aggregate` sum |
 | 📈 Monthly *revenue* chart | `chart` line by month |
 | 🏆 Best sellers / 🐢 Slow sellers | `group_aggregate` units sold per product |
 | 📊 *revenue* by *category* | `chart` bar (for employee data: average salary by department) |
 | 📅 Busy & quiet days | `weekday_pattern` |
 | 📦 Restock list | `restock` |
+
+### Business summary
+
+Ask *"give me a summary"* / *"ringkasan"*, or click **📝 Summary**. One answer holds the numbers people ask for
+most, built from the column roles, so it works on any sales export:
+- **Size and dates:** rows, the period covered, orders, customers.
+- **Totals:** revenue, profit and margin, units sold.
+- **Averages:** average order value, revenue per customer.
+- **Tops:** the top value (with share) of every category column (city, region, sales rep, channel, product,
+  category, payment, segment), plus the best-selling product and the top customer.
+- **Months and days:** best and weakest month, the latest month vs the one before (flagged if the month isn't
+  complete), the busiest weekday.
+- **Order status:** cancelled and returned orders, as a share of orders.
+- **Data quality:** duplicate rows, and the columns with the most missing values.
+
+Filters in the question still apply, and Indonesian questions get Indonesian labels: *"Ringkasan penjualan 2026 di
+Jakarta"* summarises only that slice.
 
 ![Quick actions in the sidebar, monthly chart](docs/screenshots/quick-actions-chart.jpg)
 
@@ -114,7 +144,8 @@ Caveat: I wrote the held-out names myself, so the real test is still a real expo
 | Profile data | `profile` — types, missing values, duplicates |
 | Clean data | `clean_missing`, `drop_duplicates`, `convert_types`, `rename_drop_columns` (each creates a new version — **undo** anytime, original never changed) |
 | Filter & rank | `filter_rows`, `sort_top_n` |
-| Aggregate | `group_aggregate` (with share %), `pivot` |
+| Aggregate | `aggregate`, `group_aggregate` (with share %), `pivot` |
+| Business numbers (parser only) | `aggregate` with `per` (total per order/customer first, then mean/median/count), `ratio` (profit margin, overall or by group), `compare` (two values or periods: difference and % change), `summary` |
 | Describe | `describe`, `value_counts` |
 | Relationships | `correlation`, `outliers` (IQR / z-score) |
 | Time | `time_trend` (day/week/month/quarter/year, growth %), `forecast` (linear / moving average) |
@@ -181,6 +212,23 @@ Try:
 On a stronger machine, use a bigger model: `ollama pull qwen2.5:7b` and type it in the sidebar's model box
 (or set `OLLAMA_MODEL`).
 
+### Optional: the fine-tuned model
+
+`train/` fine-tunes qwen2.5:3b (LoRA) on how this app uses its tools. When a model named `daa-qwen2` is installed
+in Ollama, the app uses it automatically; otherwise it uses `qwen2.5:3b`. The model file is not in the repo (it's
+1.9 GB), so you build it yourself:
+
+1. `python train/make_data.py --n 2400`: verified training examples (question → tool call → tool result →
+   answer) on random tables with random English and Indonesian column names, typos, and retries after a tool
+   error. An example is kept only if its result matches a separate pandas calculation and every number in the
+   answer is in the tool output. It never uses the eval datasets.
+2. Run `train/finetune_colab.ipynb` on a free Colab T4 (Unsloth). It produces a `.gguf` file.
+3. `python train/install_model.py path\to\model.gguf --name daa-qwen2`
+
+The tools added after training (`ratio`, `compare`, `summary`, `per`) are parser-only and never shown to the model.
+When they were, the tuned model, which had learned the old tool list, failed 7 real-data questions it had
+answered before.
+
 ## Sample datasets
 
 `samples/make_samples.py` generates two seeded synthetic datasets:
@@ -214,12 +262,29 @@ quoted must be X's real value.
 python eval/run_eval.py --model qwen2.5:3b
 ```
 
-| Model | Size | Core (frequent) | Other | All | Avg time / question | Hardware |
-|---|---|---|---|---|---|---|
-| qwen2.5:3b | 1.9 GB | **100%** (78/78) | 16–17/18 | **97.9%** (94/96) | 1.2 s | GTX 1650 4 GB, i5-9400F, 16 GB RAM |
+| Model | Parser | Core (frequent) | All | Avg time / question |
+|---|---|---|---|---|
+| qwen2.5:3b | on | **100%** (78/78) | 99.0% (95/96) | 0.8 s |
+| daa-qwen2 (fine-tuned) | on | **100%** (78/78) | **100%** (96/96) | 0.7 s |
+| qwen2.5:3b | off (model alone) | 73.1% (57/78) | 76.0% (73/96) | 6.7 s |
+| daa-qwen2 (fine-tuned) | off (model alone) | 91.0% (71/78) | 89.6% (86/96) | 3.5 s |
 
-Core answers come from the parser, so they're deterministic: identical in every run (the "other" questions go to the
-model and can vary by a question between runs).
+Hardware: GTX 1650 4 GB, i5-9400F, 16 GB RAM. Core answers come from the parser, so they're deterministic:
+identical in every run. The questions that go to the model can vary by a question between runs. The "off" rows
+show what fine-tuning did for the model alone: +13.6 points.
+
+**Blind tests outside the eval.** For each test, the questions and an answer key (computed from the raw files by
+separate pandas code, not the app's loader) were written before any model ran:
+
+| Test | Questions | daa-qwen2 (app) |
+|---|---|---|
+| 6 real public datasets (cars, cafe, retail, B2B sales, box office, a survey) | 55 | **55/55** |
+| Fresh questions on the same files, written later | 14 | 13/14 → 14/14 after one fix |
+| A synthetic company sales export (7,646 order lines, 3,078 orders, day-first dates, order status, blanks, duplicates): 30 everyday questions | 30 | 27/30 → **30/30** |
+| Same file, 20 analyst-style questions (margins, order value, growth, top-10 share, …) | 20 | 8/20 → **20/20** |
+
+The arrows show the score before and after the parser changes those tests led to (per-order metrics, margins,
+comparisons, quarters). The real datasets aren't in the repo.
 
 **Is the parser just fitted to the eval?** Checked twice:
 - 17 core questions were written as new phrasings *before* the parser existed (held-out): 17/17.
@@ -244,18 +309,22 @@ coverage grows.
 | + **question parser** for frequent questions, `group_aggregate` by `month`/`bulan`/`year` | core **100%**, all 98.8% (of 84) | Model no longer involved in core answers |
 | + parser finds columns by **role** (names + values) instead of by name; 12 questions on the messy files | core 100% (78/78), all 97.9% (of 96) | On the messy files the old parser answered 1 of 12 questions; with roles 11/12, then 12/12 after adding *busiest / quietest* |
 
-Remaining failure: *"Which department has the most employees who left the company?"*: the parser hands it over
-("left" changes the meaning) and the 3B model can't combine the yes/no filter with the count.
+| + typos and slang, averages per period, year ranges, distinct orders, fine-tuned model | core 100% (78/78), all 100% (96/96) with daa-qwen2 | The base model still misses *"Which department has the most employees who left the company?"*: the parser hands it over ("left" changes the meaning) and the 3B model can't combine the yes/no filter with the count |
 
 ## Tests
 
 ```bash
 pytest
 ```
-126 tests: every tool (normal + bad input + small-model slips), the question parser (right answers, and 15 kinds
-of question it must hand to the model), dataset versions/undo, the agent loop (with a
-scripted fake model: self-correction, number verification, filter carry-over, step cap), the code sandbox
-(blocked imports/file access, timeout), the report, the eval answer checker, and the Streamlit app driven headlessly.
+180 tests. They cover:
+- **Every tool:** normal input, bad input, small-model slips.
+- **The question parser:** right answers (including per-order metrics, margins, comparisons and the summary),
+  and the kinds of question it must hand to the model.
+- **Typo reading and the training-data generator.**
+- **Dataset versions and undo.**
+- **The agent loop,** with a scripted fake model: self-correction, number verification, filter carry-over, step cap.
+- **The code sandbox:** blocked imports and file access, timeout.
+- **The report, the eval answer checker, and the Streamlit app** driven headlessly.
 
 ## Project structure
 
@@ -263,6 +332,7 @@ scripted fake model: self-correction, number verification, filter carry-over, st
 app.py              Streamlit UI
 agent/tools.py      the analysis tools + their JSON schemas
 agent/router.py     question parser for frequent questions (no model)
+agent/fuzzy.py      typo / slang second chance for the parser
 agent/actions.py    one-click quick actions (no model)
 agent/tidy.py       loading fixes: header row, total rows, Rp text, dates
 agent/roles.py      what each column means, from names + values
@@ -272,8 +342,9 @@ agent/loop.py       agent loop (Ollama tool calling, self-correction, guards)
 agent/sandbox.py    restricted fallback code runner
 agent/state.py      dataset versions + undo
 agent/report.py     HTML report export
-eval/               84-question benchmark (66 core)
+eval/               96-question benchmark (78 core)
 samples/            sample dataset generator
+train/              fine-tuning data generator, Colab notebook, Ollama installer
 docs/superpowers/   design and implementation plan
 ```
 
